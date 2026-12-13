@@ -4,7 +4,17 @@ import Link from 'next/link';
 import { supabase as db } from '../lib/supabase';
 import { result, rows } from './data.mjs';
 
+import {cacheBooks} from './catalog.mjs';
+import {accountName,authenticate,authMessage,credentials,isLegacy} from './account.mjs';
+
 const paths = {
+  mail:'M3 5h18v14H3zM3 6l9 7 9-7',
+  lock:'M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2zM7 10V7a5 5 0 0 1 10 0v3m-5 5v2',
+  eye:'M2 12Q12 -3 22 12 12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  eyeOff:'M3 3l18 18M6 6Q3 8 2 12q6 9 14 6m-6-13q7-2 12 7l-3 4m-9-6a3 3 0 0 0 4 4',
+  alert:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 8v5m0 3v.1',
+  logout:'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
+  down:'M6 9l6 6 6-6',check:'M4 12l5 5L20 6',
   books:'M4 4v16M8 4v16M12 6v14M15 4l5 15',
   note:'M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9M9 15l1-4L19 2l3 3-9 9z',
   bookmark:'M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1z',
@@ -28,11 +38,11 @@ export function Icon({name, size=19, filled=false}) {
 }
 export function Brand() {
   return <Link className="brand" href="/">
-    <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <path d="M1 10Q11 10 19 18V35Q11 28 1 29ZM39 10Q29 10 21 18V35Q29 28 39 29Z" fill="currentColor"/>
-      <path d="M5 5Q15 6 20 14Q25 6 35 5M5 33Q12 33 17 36M35 33Q28 33 23 36" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-      <path fill="#cb8b37" d="M20 0Q21 5 25 6Q21 7 20 11Q19 7 15 6Q19 5 20 0"/>
-    </svg>Переплёт</Link>;
+    <svg width="40" height="40" viewBox="0 0 42 42" fill="none" aria-hidden="true">
+      <path d="M2 9Q11 8 19 14V36Q11 30 2 31ZM22 14Q27 10 34 9L25 22 24 29 31 26 40 14V31Q31 30 22 36Z" fill="currentColor"/>
+      <path d="M6 5Q15 5 20 11Q26 6 31 5M5 34Q13 34 18 38M24 38Q30 34 37 34" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/>
+      <path d="M27 25l1-4L38 6q1.5-2 3 0 1 1 0 2L31 23Z" fill="#c38a37"/>
+    </svg>На полях</Link>;
 }
 export function Theme() {
   const [night,set] = useState(false);
@@ -50,54 +60,137 @@ export const useUser = () => useContext(Session);
 export function SessionProvider({children}) {
   const [user,set] = useState();
   useEffect(()=>{
-    const {data} = db.auth.onAuthStateChange((_,s)=>set(s?.user || null));
+    const {data} = db.auth.onAuthStateChange((event,s)=>{if(!s?.user)cacheBooks(null);set(s?.user || null)});
     return ()=>data.subscription.unsubscribe();
   },[]);
   return <Session.Provider value={user}>{children}</Session.Provider>;
 }
 
-export function Modal({title,close,children,busy=false}) {
-  const ref = useRef();
+export function Modal({title,close,children,busy=false,kind='',subtitle,icon='book'}) {
+  const ref = useRef(), dismissal=useRef(false);
   useEffect(()=>{
-    const el=ref.current;
+    const el=ref.current, returnTo=document.activeElement;
     el.showModal();
-    return ()=>el.close();
+    const initial=el.querySelector('[data-initial]');
+    if(initial && window.matchMedia('(pointer:fine)').matches) initial.focus({preventScroll:true});
+    return ()=>{
+      el.close();
+      if(returnTo?.isConnected) returnTo.focus({preventScroll:true});
+    };
   },[]);
-  return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault();if(!busy)close()}}
-    onClick={e=>{if(e.target===ref.current && !busy) close()}}>
-    <div className="sheet"><div className="row spread"><h2>{title}</h2><button className="icon" disabled={busy} onClick={close} title="Закрыть"><Icon name="close"/></button></div>{children}</div>
+  return <dialog ref={ref} className={kind} aria-label={title} onCancel={e=>{e.preventDefault();if(!busy)close()}}
+    onPointerDown={e=>{dismissal.current=e.target===ref.current}}
+    onClick={e=>{if(dismissal.current && e.target===ref.current && !busy) close()}}>
+    <div className="sheet">
+      <div className="dialogHead">
+        {kind==='account'?<BooksArt/>:<div className="dialogIcon"><Icon name={icon} size={21}/></div>}
+        <div><h2>{title}</h2>{subtitle&&<p>{subtitle}</p>}</div>
+        <button type="button" className="icon dismiss" disabled={busy} onClick={close} title="Закрыть" aria-label="Закрыть"><Icon name="close"/></button>
+      </div>
+      {children}
+    </div>
   </dialog>;
+}
+
+function BooksArt(){
+  return <svg className="booksArt" viewBox="0 0 124 90" aria-hidden="true">
+    <circle cx="65" cy="43" r="37" fill="#e8b966" opacity=".27"/>
+    <circle cx="77" cy="30" r="15" fill="#efb15c"/>
+    <g fill="#c68e42"><path d="M37 9q0 7 6 8-6 1-6 8-1-7-7-8 6-1 7-8m66 18q0 5 5 6-5 0-5 6-1-6-5-6 4-1 5-6M15 37q0 5 5 6-5 0-5 6-1-6-5-6 4-1 5-6"/></g>
+    <path d="M9 78h106" stroke="#99763d" strokeLinecap="round"/>
+    <g transform="translate(22 61)">
+      <path d="M80 0H7Q0 0 0 8t7 8h73q-4-7 0-16" fill="#124c42"/>
+      <path d="M79 3H38q-5 5 0 10h41q-2-5 0-10" fill="#ffedc8"/>
+      <path d="M41 8h37M12 2v12m4-12v12m12-12v12" stroke="#c7a466"/>
+      <path d="M54 6h7v16l-3.5-3-3.5 3Z" fill="#b85d40"/>
+    </g>
+    <path d="M31 48h68a6.5 6.5 0 0 1 0 13H31q3-6 0-13" fill="#bd663d"/>
+    <path d="M32 50h51q4 5 0 9H32q1-5 0-9" fill="#fbdda7"/>
+    <path d="M91 50v9m4-9v9" stroke="#f3c585"/>
+    <g fill="#ffefcb" stroke="#236455" strokeWidth="2" strokeLinejoin="round">
+      <path d="M62 50Q47 43 23 46l-5-16q21-2 44 14 22-16 44-14l-6 16q-20-3-38 4Z" fill="#367567"/>
+      <path d="M62 47Q47 40 27 42l-4-16q22 1 39 15 14-13 37-15l-4 16q-19-2-33 5Z" strokeWidth="1.2"/>
+      <path d="M62 47Q47 36 32 35l-3-15q19 2 33 21v6Z" strokeWidth="1"/>
+    </g>
+  </svg>;
 }
 
 export function Auth({close}) {
   const user=useUser();
-  const [signup,toggle]=useState(false), [error,setError]=useState(''), [busy,setBusy]=useState(false);
+  const [signup,toggle]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(null);
+  const [show,setShow]=useState(false),[confirm,setConfirm]=useState(''),[login,setLogin]=useState('');
+  function switchMode(next){
+    if(next===signup && !confirm) return;
+    if(next && !login.includes('@'))setLogin('');
+    setConfirm(''); toggle(next); setShow(false); setError(null);
+  }
   async function submit(e) {
     e.preventDefault();
-    const f=new FormData(e.currentTarget);
-    const nickname=f.get('nick').trim(), password=f.get('password');
-    if(!/^[a-zA-Z0-9_]{3,20}$/.test(nickname)) return setError('Никнейм должен содержать от 3 до 20 латинских букв, цифр или знаков _.');
-    setError(''); setBusy(true);
+    if(busy)return;
+    const form=e.currentTarget, f=new FormData(form);
+    const input=credentials(f.get('login'),f.get('password'),signup);
+    if(input.field) {
+      setError(input);
+      form.elements.namedItem(input.field).focus();
+      return;
+    }
+    setLogin(f.get('login').trim());setError(null);setBusy(true);
     try {
-      const email=nickname.toLowerCase()+'@users.notes-site.app';
-      const data=await result(signup ? db.auth.signUp({email,password,options:{data:{nickname}}}) : db.auth.signInWithPassword({email,password}));
-      if(data.session) close();
-      else setError('Вход не выполнен. Проверьте настройки подтверждения почты у администратора.');
+      const state=await authenticate(db.auth,input,signup,location.origin+location.pathname);
+      if(state==='signed-in')close();
+      else setConfirm(input.email);
     }catch(err){
-      setError(/already registered/i.test(err.message)?'Этот никнейм занят.': /Invalid login/i.test(err.message)?'Проверьте никнейм и пароль.':'Не удалось войти. Проверьте подключение и повторите попытку.');
+      setError({message:authMessage(err,isLegacy(input.email))});
     }finally{setBusy(false)}
   }
-  return <Modal title={user?'Профиль':signup?'Создать аккаунт':'Войти в Переплёт'} close={close} busy={busy}>
-    {user?<div className="stack"><b>{user.user_metadata?.nickname || user.email?.split('@')[0]}</b>
-      <button disabled={busy} onClick={async()=>{setBusy(true);try {await result(db.auth.signOut({scope:'local'}));close()}catch{setError('Не удалось выйти. Попробуйте ещё раз.')}finally{setBusy(false)}}}>Выйти на этом устройстве</button></div>:
-      <form className="stack" onSubmit={submit}>
-        <p>Сохраняйте свои книги, цитаты и заметки в личном кабинете.</p>
-        <label>Никнейм<input name="nick" required autoComplete="username" placeholder="Латинские буквы, цифры и _"/></label>
-        <label>Пароль<input name="password" type="password" required minLength={signup?8:1} placeholder={signup?'Минимум 8 символов':'Введите пароль'} autoComplete={signup?'new-password':'current-password'}/></label>
-        <button disabled={busy}>{busy?'Подождите…':signup?'Зарегистрироваться':'Войти'}</button>
-        <button className="ghost" type="button" disabled={busy} onClick={()=>{toggle(!signup);setError('')}}>{signup?'Уже есть аккаунт? Войти':'Создать аккаунт'}</button>
-      </form>}
-    {error && <p role="alert">{error}</p>}
+  async function logout(){
+    setBusy(true);setError(null);
+    try {await result(db.auth.signOut({scope:'local'}));close()}
+    catch{setError({message:'Не удалось выйти. Попробуйте ещё раз.'})}
+    finally{setBusy(false)}
+  }
+  const alert=error&&<p role="alert" id="auth-error"><Icon name="alert" size={17}/>{error.message}</p>;
+  const title=user?'Профиль':confirm?'Проверьте почту':signup?'Новый аккаунт':'С возвращением';
+  return <Modal title={title} close={close} busy={busy} kind="account" subtitle={user?accountName(user):confirm?'Подтверждение регистрации':signup?'Создайте личную библиотеку':'Войдите в свою библиотеку'}>
+    {user?<div className="stack">
+      {!isLegacy(user.email)&&<p>{user.email}</p>}
+      {alert}
+      <button disabled={busy} className="outline" onClick={logout}><Icon name="logout"/>Выйти на этом устройстве</button>
+    </div>:confirm?<div className="stack" role="status">
+      <p>Если для регистрации нужно подтверждение, откройте письмо на <strong>{confirm}</strong> и перейдите по ссылке. Проверьте также папку «Спам».</p>
+      <button onClick={()=>switchMode(false)}>Перейти ко входу <Icon name="arrow"/></button>
+      <button className="ghost" onClick={()=>switchMode(true)}>Изменить почту</button>
+    </div>:<>
+      <div className="segments" role="group" aria-label="Действие">
+        {['Вход','Регистрация'].map((label,i)=><button type="button" key={label} disabled={busy} aria-pressed={signup===!!i} onClick={()=>switchMode(!!i)}>{label}</button>)}
+      </div>
+      <form className="stack accountForm" noValidate onSubmit={submit} aria-busy={busy} onInput={()=>setError(null)}>
+        <div>
+          <label htmlFor="account-login">{signup?'Электронная почта':'Почта или никнейм'}</label>
+          <div className="entry">
+            <Icon name="mail"/>
+            <input id="account-login" data-initial name="login" required readOnly={busy}
+              type={signup?'email':'text'} inputMode="email" autoComplete="username" autoCapitalize="none" spellCheck={false}
+              value={login} onChange={e=>setLogin(e.target.value)} placeholder={signup?'name@mail.ru':'Почта или прежний никнейм'}
+              aria-invalid={error?.field==='login'} aria-describedby={error?.field==='login'?'auth-error':undefined}/>
+          </div>
+          {error?.field==='login'&&alert}
+        </div>
+        <div>
+          <label htmlFor="account-password">Пароль</label>
+          <div className="entry">
+            <Icon name="lock"/>
+            <input key={String(signup)} id="account-password" name="password" type={show?'text':'password'} required readOnly={busy}
+              minLength={signup?8:1} placeholder={signup?'Не менее 8 символов':'Введите пароль'} autoComplete={signup?'new-password':'current-password'}
+              aria-invalid={error?.field==='password'} aria-describedby={error?.field==='password'?'auth-error':undefined}/>
+            <button type="button" className="icon" aria-label={show?'Скрыть пароль':'Показать пароль'} title={show?'Скрыть пароль':'Показать пароль'} onClick={()=>setShow(!show)}><Icon name={show?'eyeOff':'eye'}/></button>
+          </div>
+          {error?.field==='password'&&alert}
+        </div>
+        {!error?.field&&alert}
+        <button className="primary" type="submit" disabled={busy}>{busy?'Подождите…':signup?'Создать аккаунт':'Войти'}<Icon name="arrow"/></button>
+      </form>
+    </>}
   </Modal>;
 }
 
@@ -108,13 +201,13 @@ export function Editor({title, fields, save, close, action='Сохранить'}
     const values=Object.fromEntries([...new FormData(e.currentTarget)].map(([k,v])=>[k,v.trim()]));
     if(!Object.values(values).some(Boolean)) return setError('Заполните хотя бы одно поле.');
     setBusy(true);
-    try{await save(values);close()}catch(err){setError('Не удалось сохранить. '+err.message)}finally{setBusy(false)}
+    try{await save(values);close()}catch(err){setError('Не удалось сохранить. Проверьте подключение и повторите попытку.')}finally{setBusy(false)}
   }
-  return <Modal title={title} close={close} busy={busy}>
+  return <Modal title={title} icon={fields[0][0]==='label'?'bookmark':'note'} close={close} busy={busy}>
     <form className="stack" onSubmit={submit} onKeyDown={e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault(); if(!busy)e.currentTarget.requestSubmit()}}}>
-      {fields.map(([name,label,value])=><label key={name}>{label}{name==='body'?<textarea name={name} defaultValue={value||''} dir="auto" rows="6"/>:<input name={name} defaultValue={value||''} maxLength="160"/>}</label>)}
+      {fields.map(([name,label,value],i)=><label key={name}>{label}{name==='body'?<textarea data-initial={i===0?true:undefined} name={name} defaultValue={value||''} dir="auto" rows="6"/>:<input data-initial={i===0?true:undefined} name={name} defaultValue={value||''} maxLength="160"/>}</label>)}
       {error && <p role="alert">{error}</p>}
-      <button disabled={busy}>{busy?'Сохранение…':action}</button>
+      <div className="dialogActions"><button type="button" className="ghost" disabled={busy} onClick={close}>Отмена</button><button disabled={busy}><Icon name="check"/>{busy?'Сохранение…':action}</button></div>
     </form>
   </Modal>;
 }
@@ -131,9 +224,10 @@ export function ReaderHeader({book,children}) {
 export function Failure({message='Не удалось загрузить данные.',retry}) {
   return <div className="empty" role="alert"><p>{message}</p><button className="outline" onClick={retry}>Повторить</button></div>;
 }
-export const fetchRows = (table, id, signal, uid, fields='*')=>rows(()=>{
+export const fetchRows = (table, id, signal, uid, fields='*', range)=>rows(()=>{
   if(!uid||uid==='guest')throw Error('Требуется вход.');
   let query=db.from(table).select(fields,{count:'exact'}).eq('user_id',uid);
   if(id) query=query.eq('book_id',id);
+  if(range) query=query.gte('page',range[0]).lte('page',range[1]);
   return query.order('id',{ascending:false});
 }, signal);
