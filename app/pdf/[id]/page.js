@@ -10,7 +10,19 @@ import {connectPdf,clearPdf,previewFor} from '../../pdfSource.mjs';
 import {selectionRects,cleanQuote,lineRects,containsPoint,bindTouch} from '../../selection.mjs';
 const safeColor=c=>/^#[\da-f]{6}$/i.test(c)?c:colors[0];
 
-function Opening({status,slow,retry}){
+function ReaderRetry({message,onRetry,page}){
+  return <div role="alert" className={page?'sheetProblem':'opening bookProblem'}>
+    <p>{message}</p>
+    <button type="button" className="tryBook" onClick={onRetry} aria-label={page?'Повторить загрузку страницы '+page:'Повторить загрузку книги'}>
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M20 5v6h-6M20 11a8.2 8.2 0 1 0-1.6 6"/>
+      </svg>
+      Повторить
+    </button>
+  </div>
+}
+
+function Opening({status}){
   return <div className="opening" role="status" aria-live="polite">
     <div className="turnScene" aria-hidden="true">
       <i className="spark"/><i className="spark"/><i className="spark"/>
@@ -21,7 +33,6 @@ function Opening({status,slow,retry}){
       </div>
     </div>
     <p>{status}</p>
-    {slow&&<button className="ghost" onClick={retry}>Повторить загрузку</button>}
   </div>
 }
 
@@ -60,7 +71,7 @@ const Page=memo(function Page({lib,pdf,n,width,height,marks,onPaint,draft,active
   return <div className="slot" style={{width,height:height+16}}>
     <div className="page" data-page={n} style={{width,height}}>
       <div ref={box}/>
-      {error&&<button className="renderRetry" onClick={()=>retry(x=>x+1)}>Загрузить страницу {n} ещё раз</button>}
+      {error&&<ReaderRetry page={n} message={'Не удалось открыть страницу '+n+'.'} onRetry={()=>{fail(false);retry(x=>x+1)}}/>}
       {marks?.map(m=>m.rects.map((r,i)=><Line key={m.id+'-'+i} r={r} color={safeColor(m.color)} active={active===m.id}/>))}
       {handles?.map((p,i)=><span key={'handle'+i} className="grip" aria-hidden="true" data-handle={i} style={{left:p.x*100+'%',top:p.y*100+'%'}}/>)}
       {draft?.map((r,i)=><Line key={'draft-'+i} r={r} color="#80cab4" active/>)}
@@ -119,7 +130,6 @@ function Reader({id,uid,retry}) {
   const w=Math.round(Math.min(900,width)*zoom), h=Math.round(w*(doc?.ratio||1.4)), step=h+16;
   const [stats,setStats]=useState(null),startedAt=useRef(null);
   const [status,report]=useState('Открываем книгу…');
-  const [slow,setSlow]=useState(false);
   const [saved,pick]=useState(null), [dragging,setDragging]=useState(false);
   const [failedMark,setFailedMark]=useState(null);
   const [pendingRemove,askRemove]=useState(null);
@@ -127,7 +137,6 @@ function Reader({id,uid,retry}) {
   const startPos=useRef(null),selFrame=useRef(0), lastPointer=useRef(null);
   useEffect(()=>{
     const c=new AbortController(), signal=c.signal;
-    const slowTimer=setTimeout(()=>{if(!signal.aborted)setSlow(true)},4500);
     const failed=()=>{
       if(!signal.aborted)fail('Не удалось получить страницу. Проверьте соединение и повторите попытку.');
     };
@@ -140,11 +149,11 @@ function Reader({id,uid,retry}) {
       const n=pageNumber(new URLSearchParams(location.search).get('page')||last?.page,pdf.numPages);
       const base=(await pdf.getPage(n)).getViewport({scale:1});
       if(!signal.aborted){
-        clearTimeout(slowTimer);startPos.current=n;setCur(n);setField(String(n));
+        startPos.current=n;setCur(n);setField(String(n));
         load({lib,pdf,ratio:base.height/base.width});
       }
     })().catch(failed);
-    return ()=>{clearTimeout(slowTimer);c.abort();cancelAnimationFrame(frame.current)};
+    return ()=>{c.abort();cancelAnimationFrame(frame.current)};
   },[id,uid]);
   useEffect(()=>{
     if(!doc)return;
@@ -369,9 +378,9 @@ function Reader({id,uid,retry}) {
     </Modal>}
     {preview&&!painted&&!error&&<div className="cachedPage" aria-label="Последняя открытая страница">
       <img alt={'Страница '+preview.page} src={preview.url} onError={()=>setPreview(null)} onLoad={()=>{previewTime.current=((performance.now()-beginTime.current)/1000).toFixed(2)}}/>
-      <div role="status">{status}{slow&&<button className="ghost" onClick={()=>{clearPdf();retry()}}>Повторить</button>}</div>
+      <div role="status">{status}</div>
     </div>}
-    {error?<Failure message={error} retry={()=>{clearPdf();retry()}}/>:!doc?preview?null:<Opening status={status} slow={slow} retry={()=>{clearPdf();retry()}}/>:<>
+    {error?<ReaderRetry message={error} onRetry={()=>{clearPdf();retry()}}/>:!doc?preview?null:<Opening status={status}/>:<>
       <div className="workspace">
         <div className="canvasBox" ref={box} onScroll={scroll} onPointerDown={startDrag} onClick={tap} tabIndex={0} aria-label="Страницы PDF">
           {!!w&&<div style={{width:w,margin:'0 auto'}}>
