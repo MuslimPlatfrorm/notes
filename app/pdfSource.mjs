@@ -54,7 +54,13 @@ async function readWhole(response,entry){
 }
 
 async function source(url,entry){
-  const init={signal:entry.controller.signal,credentials:'omit',cache:entry.path===editionPath?'default':'no-store',referrerPolicy:'no-referrer'};
+  const init={signal:entry.controller.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
+  // This typeset file needs data scattered throughout the PDF to lay out
+  // page one. Avoid dozens of serial round trips and reuse only public bytes.
+  if(entry.path===editionPath&&url==='/'+editionPath){
+    const res=await fetch(url+'?v=1',{...init,cache:'force-cache'});
+    return {data:await readWhole(res,entry)};
+  }
   const get=(begin,end)=>fetch(url,{...init,headers:{Range:'bytes='+begin+'-'+(end-1)}});
   // Some storage CDNs hide Content-Range and Accept-Ranges from JavaScript.
   // An actual 206 response plus the HEAD length still permits random access.
@@ -297,6 +303,7 @@ function matches(uid,book){
 }
 export function warmBook(uid,book,explicit=false){
   if(!uid||uid==='guest'||typeof book?.pdf_path!=='string'||(!explicit&&savingData()))return;
+  if(book.pdf_path===editionPath&&!explicit){prepareEngine();return}
   if(matches(uid,book)||active?.notify){
     if(explicit&&matches(uid,book))active.started=performance.now();
     return;
