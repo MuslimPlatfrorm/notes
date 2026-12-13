@@ -15,15 +15,50 @@
 .page .grip[data-handle="1"]{transform:translate(-50%,0);align-items:flex-start}
 .grip:after{content:"";width:13px;height:13px;border-radius:50% 50% 2px 50%;background:#126853;box-shadow:0 0 0 1.5px #fff,0 2px 5px #0003;transform:translateY(-3px) rotate(45deg)}
 .grip[data-handle="1"]:after{transform:translateY(3px) rotate(225deg)}
-.marker.docked{inset:auto 0 0;transform:none;width:100%;max-width:none;gap:clamp(0px,1vw,8px);padding:7px 4px max(7px,env(safe-area-inset-bottom));border-radius:0;border-width:1px 0 0;box-shadow:0 -4px 19px #152b2210;animation:none}
-.marker.docked .icon,.marker.docked .makeNote{min-width:0;width:min(11.6vw,46px);min-height:44px;padding:0;flex-shrink:1;margin:0}
-.marker.docked .makeNote span{display:none}
-.marker.docked .makeNote{background:var(--soft);color:var(--green)}
-.marker.docked .icon:last-child{background:var(--soft);color:var(--ink)}
-.marker.docked .icon span{width:26px;height:26px}
-.copyError{position:absolute;bottom:100%;background:var(--paper);color:var(--red);font-size:13px;padding:8px 14px;border-radius:10px}
-.viewer:has(.marker.docked) .pager{visibility:hidden}
 
+/* A single pen tray, anchored to the selection on desktop and the safe area on touch. */
+.marker,.readerToast{
+  position:fixed;z-index:9;display:flex;align-items:center;justify-content:center;
+  transform:translateX(-50%);background:linear-gradient(140deg,#1d413a,#122d29);color:#fffefa;
+  box-shadow:0 6px 20px #061e1b26,0 1px 3px #051b1830,inset 0 0 0 1px #ffffff18;
+  user-select:none;-webkit-user-select:none;isolation:isolate
+}
+.marker{padding:5px;border-radius:28px;max-width:calc(100vw - 12px);touch-action:manipulation;animation:trayIn .16s ease-out}
+.marker button{position:relative;display:grid;place-items:center;flex:0 1 35px;min-width:0;width:35px;height:35px;min-height:0;
+  border:none;border-radius:50%;background:none;color:#f6faf8;padding:0;outline-color:#edcd8c}
+.marker button:focus-visible,.marker button:active{background:#ffffff24}
+.marker .pigment{display:grid;place-items:center;color:#142c28;width:20px;height:20px;
+  background:var(--swatch);border-radius:50%;box-shadow:inset 0 0 0 1px #fff3;transition:scale .16s}
+.marker [aria-pressed=true] .pigment{outline:1.5px solid white;outline-offset:3px}
+.marker button:last-of-type{color:#c6d9d4}
+.marker i{width:1px;height:18px;background:#ffffff30;margin:0 4px;flex:none}
+.marker.docked,.readerToast{inset:auto auto max(10px,env(safe-area-inset-bottom)) 50%}
+.marker.docked{width:max-content;padding:4px 6px}
+.marker.docked button{width:43px;flex-basis:43px;height:44px}
+.marker.docked .pigment{width:23px;height:23px}
+.marker.docked i{margin:0 2px}
+.viewer:has(.marker.docked) .pager{visibility:hidden}
+.copyError{position:absolute;top:calc(100% + 6px);background:var(--paper);color:var(--red);font-size:13px;padding:8px 14px;border-radius:10px}
+.docked .copyError{bottom:calc(100% + 6px);top:auto}
+.readerToast{gap:15px;bottom:calc(71px + env(safe-area-inset-bottom));width:max-content;max-width:calc(100vw - 24px);min-height:46px;
+  border-radius:24px;padding:4px 15px 4px 19px;font-size:14px;line-height:1.4;animation:trayIn .18s ease-out}
+.readerToast button{border:0;border-left:1px solid #ffffff36;min-height:38px;gap:6px;border-radius:0;padding:0 0 0 13px;font-size:14px;color:#ffe1a6;background:none}
+.readerToast button:hover{text-decoration:underline}
+@media(min-width:851px){.readerToast{left:calc((100vw - clamp(314px,28vw,396px)) / 2)}}
+@keyframes trayIn{from{opacity:0;transform:translate(-50%,5px) scale(.97)}}
+@media(hover:hover) and (pointer:fine){
+  .marker button:hover{background:#ffffff1a}
+  .marker button:hover .pigment{scale:1.1}
+  .marker .rubber:hover{background:#ffe5d52b;color:#ffd9c2}
+  .marker:not(.docked) button:is(:hover,:focus-visible)::after{
+    content:attr(aria-label);position:absolute;bottom:calc(100% + 11px);left:50%;
+    transform:translateX(-50%);pointer-events:none;background:#142b27;color:white;
+    font-size:12px;line-height:1.35;padding:6px 10px;border-radius:9px;white-space:nowrap;animation:tipIn .15s .42s both
+  }
+  .marker button:nth-of-type(-n+2)::after{left:0!important;transform:none!important}
+  .marker button:nth-last-of-type(-n+2)::after{left:auto!important;right:0;transform:none!important}
+}
+@keyframes tipIn{from{opacity:0}}
 
 .cachedPage{position:fixed;inset:62px 0 0;overflow:auto;background:var(--soft);z-index:3;display:flex;align-items:flex-start;justify-content:center;padding-top:8px}
 .cachedPage img{width:min(calc(100% - 40px),900px);height:auto;box-shadow:0 1px 5px #0001}
@@ -41,8 +76,8 @@
 .textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}
 .textLayer ::selection,.textLayer::selection{background:transparent;color:transparent}
 .textLayer br::selection{background:transparent}
-.highlight{position:absolute;opacity:.52;border-radius:2px;mix-blend-mode:multiply;pointer-events:none}
-.highlight.live{opacity:.64}
+.highlight{position:absolute;opacity:.47;border-radius:3px;mix-blend-mode:multiply;pointer-events:none}
+.highlight.live{opacity:.5}
 @media(forced-colors:active){.textLayer ::selection{background:Highlight;color:HighlightText}}
 .bookProblem,.sheetProblem{gap:11px;animation:inkIn .22s ease-out}
 .bookProblem p,.sheetProblem p{margin:0;text-wrap:balance}
@@ -80,13 +115,13 @@
 .noteCard.fold:not(.full) .quoteBody:has(+.entryBody){-webkit-line-clamp:2;color:var(--sub)}
 .expandQuote{margin:9px 0 -6px -5px}
 .expandQuote[aria-expanded=true] svg{transform:rotate(180deg)}
-.marker .eraseMark,.noteBar .eraseMark:is(:hover,:focus-visible){color:var(--red)}
+
 .eraseMark:hover{background:var(--danger-bg)}
 
 .viewer .readerHead{padding:9px 18px;min-height:62px;gap:14px}
 .viewer .readerHead .row{gap:6px}
 .viewer .readerHead .icon{min-width:42px;min-height:42px}
-.viewer .readerHead .moreReader{background:var(--soft);border-radius:13px}
+.viewer .readerHead .moreReader{border-radius:50%}
 .readerMenu{border:1px solid var(--line);border-radius:16px;overflow:hidden}
 .readerMenu button:not(.icon){align-items:center;justify-content:flex-start;padding:12px 15px;min-height:53px;gap:13px;background:var(--paper);color:var(--ink);border:0;border-radius:0;width:100%;font-size:15px;text-align:left}
 .readerMenu button:not(.icon):hover{background:var(--active)}
@@ -144,23 +179,15 @@
 .page canvas:not(.pageReady){opacity:0}
 .pageReady{animation:inkIn .16s ease-out}
 @keyframes inkIn{from{opacity:.55}to{opacity:1}}
-.marker,.noteCard,.expanded .panel{animation:inkIn .16s ease-out}
+.noteCard{animation:inkIn .16s ease-out}
 @media(max-height:500px){.turnScene{height:110px;scale:.78}.opening{padding-bottom:0;min-height:160px}}
 .panelBtn{display:none}
-.pager,.marker{background:var(--paper);justify-content:center;gap:6px;padding:8px 0 max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.pager{background:var(--paper);justify-content:center;gap:6px;padding:8px 0 max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
 .pager input:not([type=checkbox]){width:64px;text-align:center;padding:6px}
 .pager .ghost{padding:0 5px}
-.marker{position:fixed;transform:translateX(-50%);z-index:6;border:1px solid var(--line);box-shadow:0 7px 25px #0e292433;border-radius:17px;padding:6px;max-width:calc(100vw - 12px);gap:1px;user-select:none;touch-action:manipulation}
-.marker .icon{min-height:40px;min-width:36px;border-radius:11px}
-.marker .icon span{display:grid;place-items:center;color:#142c28;width:24px;height:24px;background:var(--swatch);border-radius:50%;border:1px solid #12231f19;transition:transform .15s}
-.marker .icon[aria-pressed=true] span{outline:2px solid var(--green);outline-offset:2px}
-.marker .icon:hover span{transform:scale(1.09)}
-.marker .makeNote{min-height:40px;padding:0 9px;gap:6px;font-size:14px;margin:0 3px}
 .panel .segments{gap:4px}
 .panel .segments button{flex:1;background:transparent;color:var(--sub);padding:0 5px}
 .panel .segments [aria-pressed=true]{background:var(--paper);box-shadow:0 2px 6px #142a2517;color:var(--green)}
-@media(max-width:405px){.marker:has(.eraseMark) .makeNote span{display:none}.marker .makeNote{min-width:39px;padding:0 6px}}
-@media(max-width:350px){.marker .makeNote span{display:none}.marker .icon{min-width:33px}}
 @media(max-width:850px){
   .panel{display:none}.expanded .panel{display:flex;position:absolute;inset:5% 0 0 auto;z-index:4;width:min(100%,400px);border-radius:18px 0 0 0;box-shadow:0 0 0 100vmax #071c1f55}
   .expanded .panel .noteTitle{padding-top:12px}
@@ -171,4 +198,70 @@
   .reading{margin:18px auto;padding:0 14px 70px;gap:12px}
 }
 
-@media(max-width:370px){.pager .icon{min-width:32px}.readerHead .icon{min-width:32px}.panelBtn{padding:0 6px}.readerHead strong{font-size:12px}}
+@media(max-width:370px){.readerHead .icon{min-width:32px}.panelBtn{padding:0 6px}.readerHead strong{font-size:12px}}
+
+.panel{background:var(--paper);gap:12px;padding:0 18px 90px}
+.noteTitle{padding:16px 0 0;gap:6px;justify-content:flex-start}
+.noteTitle h2{flex:1;font-size:22px}
+.panel .writeNote.icon{background:var(--active);color:var(--green);min-height:37px;min-width:37px}
+.panel .writeNote.icon:hover{background:var(--button);color:white}
+.panel .segments{background:var(--soft);border-radius:14px;padding:3px;gap:2px}
+.panel .segments button{min-height:34px;border-radius:11px;font-size:13px}
+.panel .noteCard{padding:6px 0 16px;box-shadow:none;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.noteBar{margin:-3px -6px 6px -4px;gap:3px}
+.noteBar .jump{color:var(--sub)}
+.noteBar .jump:hover{color:var(--green)}
+.noteBar .icon{border-radius:50%}
+.noteBar .icon[aria-expanded=true]{background:var(--active);color:var(--green)}
+.cardActions{position:relative}
+.noteActions{position:absolute;top:100%;right:2px;width:max-content;min-width:175px;
+  padding:5px;background:var(--paper);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 32px #0e292426;z-index:4;
+  animation:inkIn .14s ease-out}
+.noteActions button{font-size:14px;font-weight:400;background:transparent;color:var(--ink);display:flex;min-height:41px;width:100%;justify-content:flex-start;padding:0 11px;gap:10px}
+.noteActions button:hover{background:var(--soft)}
+.noteActions .eraseMark{color:var(--red)}
+.noteActions .eraseMark:hover{background:var(--danger-bg)}
+.noteCard h3{margin:3px 0 6px}
+.noteCard .quoteBody{font-size:15px;padding-inline-start:13px;border-inline-start:3px solid var(--accent)}
+.panelShade{display:none}
+@media(max-width:850px){
+  .viewer.expanded .panelShade{display:block;position:fixed;inset:0;z-index:6;border:0;border-radius:0;background:#0d28264a;backdrop-filter:blur(2px);transform:none}
+  .viewer.expanded .panel{position:fixed;inset:auto 0 0;width:min(100%,520px);margin:auto;height:min(78dvh,710px);
+    border-radius:23px 23px 0 0;box-shadow:0 -4px 26px #0c212218;z-index:7;animation:sheetRise .2s ease-out;padding:0 20px max(86px,env(safe-area-inset-bottom))}
+  .viewer.expanded .noteTitle{position:sticky;top:0;background:var(--paper);padding:19px 0 7px;z-index:5}
+  .viewer.expanded .noteTitle:before{content:'';position:absolute;top:8px;left:50%;transform:translateX(-50%);width:32px;height:4px;border-radius:9px;background:var(--stroke)}
+  .panel .segments button{min-height:39px;font-size:14px}
+  .viewer.expanded .noteTitle .icon{min-width:40px;min-height:40px}
+  .viewer.expanded .readerToast{bottom:max(15px,env(safe-area-inset-bottom))}
+  .noteActions button{min-height:44px}
+}
+
+/* Reading options sit beside the trigger on larger screens. */
+dialog.readerOptions .sheet{gap:12px;padding:19px}
+.readerOptions .readerMenu{border:0;border-radius:0}
+.readerOptions .readerMenu button:not(.icon){min-height:44px;font-weight:400;padding:9px 10px;border:0;border-radius:12px;font-size:14px}
+.readerOptions .readerMenu button svg{width:18px}
+.readerOptions .readerMenu small{font-size:12px;color:var(--sub)}
+.readerOptions .zoomLine{font-size:14px;padding:6px 6px 0 10px;border-top:1px solid var(--line);font-weight:400}
+.readerOptions .zoomLine .row{background:var(--soft);border:0;border-radius:22px}
+.readerOptions .zoomLine .row button{min-height:37px;font-size:14px;padding:0}
+.readerOptions .zoomLine .row button:not(.icon){border-radius:20px}
+.readerOptions .readStats{padding:0 10px;font-size:12px}
+.readerOptions .readStats p{margin:4px 0}
+.readerOptions .dialogIcon{display:none}
+.readerOptions .dialogHead{margin:0 7px}
+.readerOptions .dialogHead h2{font-size:19px}
+.readerOptions .dialogHead p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+@media(min-width:851px){
+  dialog.readerOptions[open]{margin:0;inset:66px 16px auto auto;max-height:calc(100dvh - 82px);width:326px;border-radius:20px}
+  dialog.readerOptions::backdrop{background:#1229230d;backdrop-filter:none}
+  .readerOptions .zoomLine{display:none}
+  .readerOptions .sheet .dialogHead h2{font-size:17px}
+  .readerOptions .dialogHead p{display:none}
+}
+@media(max-width:850px){
+  .readerOptions .readerMenu button:not(.icon){min-height:49px;font-size:15px}
+  dialog.readerOptions .sheet{padding:23px 17px max(16px,env(safe-area-inset-bottom))}
+  .readerOptions .zoomLine{padding-top:12px}
+  .readerOptions .zoomLine .row button{min-height:42px}
+}
