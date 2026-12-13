@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { supabase as db } from '../lib/supabase';
-import { Modal } from './ui';
+import { Modal, Icon } from './ui';
 import { parse, result } from './data.mjs';
 
 async function pdfBook(uid,file,meta) {
@@ -58,12 +58,12 @@ export default function ImportBook({uid,added,close}) {
     const meta={title:title.trim(),author:f.get('author').trim()||null,rtl:f.has('rtl')};
     busy('Добавление…');fail('');
     try{added(await (pdf?pdfBook(uid,pdf,meta):textBook(text,meta,busy)))}
-    catch(err){fail('Не удалось добавить книгу. '+err.message)}finally{busy('')}
+    catch(err){fail('Не удалось добавить книгу. Проверьте файл и подключение.')}finally{busy('')}
   }
   return <Modal title="Добавить книгу" close={close} busy={!!status}>
     <form className="stack" onSubmit={submit}>
-      <label>Файл PDF до 50 МБ или TXT до 5 МБ<input type="file" accept=".txt,.pdf" disabled={!!status} onChange={choose}/></label>
-      {pdf&&<button type="button" className="outline" onClick={()=>setPdf(null)} disabled={!!status}>{pdf.name} ×</button>}
+      <label className="upload"><Icon name="plus" size={21}/><span>Выбрать файл<small>PDF до 50 МБ или TXT до 5 МБ</small></span><input aria-label="Выбрать файл"  type="file" accept=".txt,.pdf" disabled={!!status} onChange={choose}/></label>
+      {pdf&&<button type="button" className="outline selectedFile" onClick={()=>setPdf(null)} disabled={!!status}>{pdf.name} ×</button>}
       <label>Название<input required value={title} onChange={e=>name(e.target.value)}/></label>
       <label>Автор (необязательно)<input name="author"/></label>
       {!pdf&&<><label>Или вставьте текст<textarea dir="auto" placeholder={'# Название главы\nКаждый абзац с новой строки'} value={text} onChange={e=>setText(e.target.value)} rows="5"/></label>
