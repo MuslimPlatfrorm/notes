@@ -289,4 +289,71 @@ dialog::backdrop{background:#071d1bb0;backdrop-filter:blur(6px)}
 .savedMsg{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--green)}
 @media(max-width:420px){.identity{padding:13px;gap:9px}.monogram{width:42px;height:42px;font-size:18px}.identity p{font-size:12px}.identity .icon{min-width:34px;min-height:34px}}
 @media(prefers-reduced-motion:no-preference){.parts .part,.profileSheet form,.identity,.caption{animation:appear .2s ease-out}@keyframes appear{from{opacity:.5;transform:translateY(3px)}}}
+
+.edition>button,.edition>a{display:flex;align-items:center;text-align:left;background:var(--active);color:var(--green);width:100%;padding:14px;gap:12px;border:0;border-radius:16px;line-height:1.4}
+.edition>button:hover,.edition>a:hover{box-shadow:inset 0 0 0 1px var(--green)}
+.edition span{flex:1}
+.edition em{font-size:13px;font-weight:400;font-style:normal;display:block;margin-top:3px}
+.edition p{font-size:13px;color:var(--sub);margin:10px 6px 20px;line-height:1.55}
+.edition p a{color:var(--green);text-decoration:underline;text-underline-offset:2px}
+.edition h3{margin:0 6px 6px;font-weight:600;font-family:inherit;font-size:14px;color:var(--sub)}
+/* Shared dialog scale and actions */
+dialog{border:1px solid color-mix(in srgb,var(--line) 75%,transparent);border-radius:22px;width:min(432px,calc(100vw - 32px));box-shadow:0 20px 70px -18px #091c1845,0 3px 14px #061e1a0d}
+dialog::backdrop{background:#0b211f54;backdrop-filter:blur(3px)}
+dialog .sheet{padding:22px 24px 23px;gap:18px}
+dialog .dialogHead{min-height:32px;gap:10px}
+dialog .dialogHead h2{font-size:21px;letter-spacing:-.025em}
+dialog .dialogHead p{color:var(--sub);margin-top:3px;font-size:13px}
+dialog .dialogIcon{background:none;color:var(--green);border-radius:0;width:23px;height:28px}
+dialog .dismiss{top:50%;transform:translateY(-50%);right:-9px;color:var(--sub);background:none;border-radius:50%}
+dialog .dismiss:hover{background:var(--soft)}
+dialog.account .dismiss{transform:none}
+dialog .dialogActions{justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}
+dialog .dialogActions>button:not(.icon){min-height:41px;flex:none;padding:0 16px;border-radius:24px;font-size:14px;white-space:nowrap}
+dialog .dialogActions .ghost{color:var(--sub);font-weight:400}
+dialog .dialogActions .ghost:hover{color:var(--ink);background:var(--soft)}
+dialog .dialogActions .dangerAction{background:var(--danger-bg);color:var(--red)}
+dialog .dialogActions .dangerAction:hover{color:white;background:#9e342b}
+.confirmSheet{width:min(390px,calc(100vw - 32px))}
+.confirmSheet .dialogIcon{display:none}
+.confirmSheet .sheet>p,.discardPrompt p{color:var(--sub);line-height:1.6;font-size:14px;overflow-wrap:anywhere}
+.confirmSheet .sheet{gap:13px}
+.confirmSheet .dialogActions{margin-top:5px}
+.editSheet{width:min(466px,calc(100vw - 32px))}
+.editSheet .sheet{gap:16px}
+.editSheet .stack{gap:14px}
+.editSheet .dialogHead h2{font-size:20px}
+.editSheet .dialogHead .dialogIcon{display:none}
+.editSheet .dialogHead>div:nth-child(2){display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;row-gap:2px}
+.editSheet .dialogHead p{font-size:13px}
+.contextQuote{margin:0;max-height:6.4em;overflow:auto;scrollbar-width:thin;padding-inline-start:13px;border-inline-start:3px solid #d7ad62;color:var(--sub);font:400 14px/1.58 var(--serif);overflow-wrap:anywhere}
+.writing form.stack{gap:0}
+.writing form input:not([type=checkbox]),.writing form textarea{
+  border:none;box-shadow:none;outline:none;border-radius:0;background:transparent;padding:10px 1px;line-height:1.6;font-size:16px}
+.writing form input:not([type=checkbox]){border-bottom:1px solid var(--line);font-size:17px;font-weight:600}
+.writing form textarea{resize:vertical;min-height:84px;max-height:38dvh;padding-top:13px}
+.writing form input::placeholder,.writing form textarea::placeholder{font-weight:400;color:var(--sub);opacity:.84;font-size:15px}
+.writing form input:not([type=checkbox]):focus,.writing form textarea:focus{box-shadow:inset 0 -1.5px var(--green)}
+.writing .dialogActions{border-top:1px solid var(--line);padding-top:13px}
+.writing .stack>[role=alert]{margin-bottom:10px}
+.discardPrompt{display:grid;gap:10px}
+.parts{gap:2px}
+.parts .part{border:0;min-height:52px;padding:8px;gap:14px;border-radius:13px;background:transparent}
+.parts .part small{border-radius:50%;width:30px;min-width:30px;height:30px}
+.dialogHead h2{overflow-wrap:anywhere}
+@keyframes sheetRise{from{transform:translateY(17px);opacity:0}}
+@media(max-width:620px){
+  dialog[open]{margin:auto auto 0;width:min(100vw,520px);max-width:100%;border-radius:23px 23px 0 0;border-bottom:0;max-height:calc(100dvh - 16px);animation:sheetRise .19s ease-out}
+  dialog .sheet,dialog.account .sheet{padding:22px 20px max(20px,env(safe-area-inset-bottom));gap:16px}
+  dialog .sheet:before{content:'';position:absolute;top:8px;left:50%;transform:translateX(-50%);width:32px;height:4px;border-radius:9px;background:var(--stroke)}
+  dialog .sheet .dialogHead h2{font-size:20px}
+  dialog.account .dialogHead h2{font-size:23px}
+  dialog .dialogActions>button:not(.icon){min-height:44px}
+  dialog .dialogActions{gap:5px}
+  dialog.editSheet .dialogHead>div:nth-child(2){column-gap:9px}
+  .writing form textarea{height:clamp(98px,20dvh,180px)}
+}
+@media(max-width:355px){dialog .dialogActions>button:not(.icon){padding:0 12px}dialog .sheet{padding-inline:16px}}
+@media(max-height:480px){dialog .sheet{gap:10px;padding-block:16px}.contextQuote{max-height:3.2em}.writing form textarea{height:85px}}
+
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
