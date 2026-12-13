@@ -5,11 +5,19 @@ export const href = (book, item = {}) => book.pdf_path
   ? '/pdf/' + book.id + (item.page ? '?page=' + Number(item.page) : '')
   : '/book/' + book.id + (item.passage_id ? '#p-' + Number(item.passage_id) : item.section ? '?section=' + Number(item.section) : '');
 
+// Preserve the series key for favorites while correcting the display credit.
+export function seriesTitle(book) {
+  if(book.owner_id===null && [1,2].includes(Number(book.id)) &&
+     normalize(book.series)==='коран (перевод э. кулиева)' &&
+     normalize(book.author)==='абу адель') return 'Коран · перевод и краткое толкование';
+  return clean(book.series);
+}
+
 export function groupBooks(books) {
   const groups = new Map();
   for (const book of books) {
     const key = book.series ? JSON.stringify([book.owner_id,book.series]) : String(book.id);
-    if (!groups.has(key)) groups.set(key, {key, name:clean(book.series || book.title), parts:[]});
+    if (!groups.has(key)) groups.set(key, {key, name:seriesTitle(book) || clean(book.title), parts:[]});
     groups.get(key).parts.push(book);
   }
   return [...groups.values()].map(g => {
