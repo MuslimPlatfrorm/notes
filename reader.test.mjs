@@ -6,6 +6,28 @@ import assert from 'node:assert/strict';
 import {groupBooks,seriesTitle,parse,matches,href,rows,pageNumber,indexBy} from './app/data.mjs';
 
 import {nearestWord,readingOrder,touchRange} from './app/selection.mjs';
+import {editionPath,openEdition} from './app/data.mjs';
+
+test('the edition keeps a stable per-reader book id and does not reuse a scan',async()=>{
+  const books=[{id:3,owner_id:null,pdf_path:'scan.pdf'},{id:4,owner_id:'b',pdf_path:editionPath}];
+  const db={from(table){
+    assert.equal(table,'books');
+    let items=books.slice(),pending;
+    return {
+      select(){return this},eq(k,v){items=items.filter(b=>b[k]===v);return this},
+      order(){return this},range(){return {data:items}},
+      insert(row){pending={id:5,owner_id:'a',...row};return this},
+      single(){books.push(pending);return {data:pending}}
+    };
+  }};
+  assert.equal((await openEdition(db,'a')).id,5);
+  assert.equal((await openEdition(db,'b')).id,4);
+  assert.equal((await openEdition(db,'a')).id,5);
+  assert.equal(books.length,3);
+  assert.equal(books[0].pdf_path,'scan.pdf');
+  assert.equal(href(books[2]),'/pdf/5');
+});
+
 import {highlightRow,writePageNote} from './app/data.mjs';
 test('the mobile draft matches the database insert schema and the desktop one',()=>{
   const draft=touchRange(sampleWords(),12,15,100,100,5);
@@ -33,6 +55,55 @@ test('never replay an ambiguous or unauthorized note write',async()=>{
     assert.equal(count,1);
   }
 });
+
+import {eraseQuote} from './app/data.mjs';
+function quoteStore({failDelete=false,failRestore=false}={}){
+  const changes=[],conditions=[];
+  let attempts=0;
+  const db={from(table){
+    let op,values;
+    return {
+      update(v){op='update';values=v;return this},
+      delete(){op='delete';return this},
+      insert(v){op='insert';values=v;return this},
+      select(){return this},single(){return this},
+      eq(k,v){conditions.push([k,v]);return this},
+      in(k,v){conditions.push([k,v]);return this},
+      is(k,v){conditions.push([k,v]);return this},
+      then(done){
+        changes.push([table,op,values]);
+        if(op==='delete'&&failDelete)return done({error:Error('offline')});
+        if(op==='update'&&values.highlight_id===42&&failRestore&&attempts++===0)return done({error:Error('offline')});
+        done({data:op==='update'?[{id:7}]:op==='delete'?{id:6,rects:[{x:0}],page:5,color:'#ffee44',title:'Тема',text:'Цитата'}:{...values,id:42}});
+      }
+    };
+  }};
+  return {db,changes,conditions};
+}
+test('undo restores the original quote and only its still unlinked notes',async()=>{
+  const {db,changes,conditions}=quoteStore();
+  const undo=await eraseQuote(db,'me',1,6);
+  assert.deepEqual(changes[0],['page_notes','update',{highlight_id:null}]);
+  const restored=await undo();
+  assert.equal(restored.title,'Тема');
+  assert.equal(restored.user_id,'me');
+  assert.deepEqual(restored.rects,[{x:0}]);
+  assert.deepEqual(conditions.slice(-4),[['user_id','me'],['book_id',1],['id',[7]],['highlight_id',null]]);
+  assert.equal(changes.at(-1)[2].highlight_id,42);
+});
+test('failed deletion reattaches the existing notes',async()=>{
+  const {db,changes}=quoteStore({failDelete:true});
+  await assert.rejects(eraseQuote(db,'me',1,6),/offline/);
+  assert.deepEqual(changes.at(-1),['page_notes','update',{highlight_id:6}]);
+});
+test('a retry after failed relinking does not duplicate the quote',async()=>{
+  const {db,changes}=quoteStore({failRestore:true});
+  const undo=await eraseQuote(db,'me',1,6);
+  await assert.rejects(undo(),/offline/);
+  await undo();
+  assert.equal(changes.filter(x=>x[1]==='insert').length,1);
+});
+
 function sampleWords(){
   const words=[];
   for(let i=0;i<6;i++)for(const [x,text,rtl] of [[5,'ب',true],[21,'أ',true],[41,'Раз',false],[65,'два',false]]){
