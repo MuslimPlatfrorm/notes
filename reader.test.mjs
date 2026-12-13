@@ -1,6 +1,74 @@
+import {accountName,authenticate,authMessage,credentials} from './app/account.mjs';
+import {selectionRects} from './app/selection.mjs';
+import {cacheBooks,lookupBook,publicShelf} from './app/catalog.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {groupBooks,parse,matches,href,rows,pageNumber,indexBy} from './app/data.mjs';
+import {groupBooks,seriesTitle,parse,matches,href,rows,pageNumber,indexBy} from './app/data.mjs';
+test('correct the public two-volume credit without changing private books or favorites',()=>{
+  const b={id:1,title:'Перевод Корана 1 часть',owner_id:null,series:'Коран (перевод Э. Кулиева)',author:'Абу Адель'};
+  const g=groupBooks([b,{...b,id:2}])[0];
+  assert.equal(g.parts.length,2);
+  assert.equal(g.key,JSON.stringify([null,b.series]));
+  assert.doesNotMatch(g.name,/Кулиев/);
+  assert.equal(seriesTitle({...b,owner_id:'private'}),b.series);
+  assert.equal(seriesTitle({...b,id:3}),b.series);
+});
+test('public snapshot contains only public display metadata',()=>{
+  const publicBook={id:1,title:'public',owner_id:null,pdf_path:'file/private.pdf',extra:'private'};
+  const rows=publicShelf([publicBook,{...publicBook,id:2,owner_id:'private-user'},{id:3,title:'unknown'}]);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].pdf_path,true);
+  assert.ok(!JSON.stringify(rows).includes('private'));
+});
+test('book cache cannot cross sessions or persist after logout',()=>{
+  cacheBooks('a',[{id:2,title:'personal'}]);
+  assert.equal(lookupBook('a','2').title,'personal');
+  assert.equal(lookupBook('b',2),null);
+  cacheBooks(null);
+  assert.equal(lookupBook('a',2),null);
+});
+test('email autofilled in either form is not interpreted as a nickname',()=>{
+  for(const signup of [true,false]){
+    assert.deepEqual(credentials('  Reader+tag@Mail.Ru ',' Long password ',signup),{email:'reader+tag@mail.ru',password:' Long password '});
+  }
+});
+test('existing aliases keep the original mapping and shorter passwords',()=>{
+  assert.deepEqual(credentials(' Read_23 ','abc',false),{email:'read_23@users.notes-site.app',password:'abc'});
+  assert.equal(credentials('Read_23','longpassword',true).field,'login');
+  assert.equal(credentials('read_23@users.notes-site.app','longpassword',true).field,'login');
+  assert.equal(accountName({user_metadata:{nickname:'Read_23'}}),'Read_23');
+  assert.equal(accountName({email:'private@mail.ru'}),'Профиль');
+});
+test('field validation reports the right input',()=>{
+  for(const s of ['','bad@','a@@b.ru','a@b..ru','name@invalid','a b@z.ru'])assert.equal(credentials(s,'12345678',true).field,'login');
+  assert.equal(credentials('reader@mail.ru','1234567',true).field,'password');
+  assert.equal(credentials('reader@mail.ru','',false).field,'password');
+});
+test('auth routes to the correct provider call and handles either signup mode',async()=>{
+  const input={email:'test@example.com',password:'not-a-real-password'};
+  const url='https://library.example/';
+  const session={user:{id:'reader'}};
+  const auth={
+    signInWithPassword(args){assert.deepEqual(args,input);return {data:{session}}},
+    signUp(args){assert.deepEqual(args,{...input,options:{emailRedirectTo:url}});return {data:{user:session.user,session:null}}}
+  };
+  assert.equal(await authenticate(auth,input,false,url),'signed-in');
+  assert.equal(await authenticate(auth,input,true,url),'confirm');
+  assert.equal(await authenticate({signUp:()=>({data:{session}})},input,true,url),'signed-in');
+  await assert.rejects(authenticate({signInWithPassword:()=>({error:Error('invalid')})},input,false,url),/invalid/);
+});
+test('provider errors are actionable without revealing server details',()=>{
+  assert.match(authMessage({status:429}),/попыток/);
+  assert.match(authMessage({code:'email_address_not_authorized'}),/отправку/);
+  assert.match(authMessage({code:'email_not_confirmed'}),/подтвердите/);
+  assert.doesNotMatch(authMessage({message:'secret detail'}),/secret/);
+});
+test('PDF rectangles merge adjacent spans only, clip margins and drop duplicates',()=>{
+  const page={width:200,height:100,left:5,top:10};
+  const line={left:0,top:20,right:25,bottom:30};
+  assert.deepEqual(selectionRects([line,line,{...line,left:26,right:45},{...line,left:55,right:65},{...line,top:100,bottom:150},{...line,right:0}],page),
+    [{x:0,y:.1,w:.2,h:.1},{x:.25,y:.1,w:.05,h:.1},{x:0,y:.9,w:.1,h:.1}]);
+});
 test('series are sorted and personal titles never merge with shared titles',()=>{
   const result=groupBooks([{id:1,series:'A',part:2},{id:2,series:'A',part:1},{id:3,series:'A',owner_id:'private'}]);
   assert.equal(result.length,2);
