@@ -209,6 +209,10 @@
 .panel .segments button{min-height:34px;border-radius:11px;font-size:13px}
 .panel .noteCard{padding:6px 0 16px;box-shadow:none;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0}
 .noteBar{margin:-3px -6px 6px -4px;gap:3px}
+.noteCard.attached{padding:5px 8px 10px 20px;min-height:44px;margin:0;border-top:0}
+.noteCard.attached .noteBar{float:right;margin:-5px -5px 0 6px}
+.noteCard.attached .entryBody{white-space:pre-wrap;overflow-wrap:anywhere}
+.noteCard:has(+.attached){padding-bottom:5px;border-bottom:0}
 .noteBar .jump{color:var(--sub)}
 .noteBar .jump:hover{color:var(--green)}
 .noteBar .icon{border-radius:50%}
