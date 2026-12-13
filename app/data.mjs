@@ -1,3 +1,45 @@
+import {cleanQuote,lineRects} from './selection.mjs';
+
+const phrase=m=>cleanQuote(m.text||'').replace(/\s+/gu,'');
+function sameLines(a,b,sameText){
+  if(!a.length||a.length!==b.length)return false;
+  return a.every((r,i)=>{
+    const t=b[i];
+    const x=Math.min(r.x+r.w,t.x+t.w)-Math.max(r.x,t.x);
+    const y=Math.min(r.y+r.h,t.y+t.h)-Math.max(r.y,t.y);
+    // Compare each line in both directions. A subphrase, the same words
+    // elsewhere, or two columns must not erase one another.
+    return x>=Math.max(r.w,t.w)*(sameText ? .85:.992)&&
+      y>=Math.max(r.h,t.h)*(sameText ? .62:.94);
+  });
+}
+export function matchingMark(marks,draft,ratio){
+  if(!draft)return;
+  const lines=lineRects(draft.rects,ratio),key=phrase(draft);
+  return marks.find(m=>m.page===draft.page&&sameLines(lineRects(m.rects,ratio),lines,!!key&&phrase(m)===key));
+}
+// Inputs are newest-first. Keep one visible colour and all ids for one-click
+// removal, without modifying database rows just because a page was viewed.
+export function collapseMarks(marks,ratio){
+  const pages=new Map(),out=[];
+  for(const m of marks){
+    const key=(m.book_id??'')+':'+m.page;
+    let group=pages.get(key);
+    if(!group)pages.set(key,group=[]);
+    const lines=lineRects(m.rects,ratio),text=phrase(m);
+    const prior=group.find(p=>sameLines(p.lines,lines,!!text&&p.text===text));
+    if(prior){
+      prior.mark.layerIds.push(m.id);
+      if(!prior.mark.title&&m.title)prior.mark.title=m.title;
+    }else{
+      const mark={...m,layerIds:[m.id]};
+      group.push({lines,text,mark});
+      out.push(mark);
+    }
+  }
+  return out;
+}
+
 // The PDF is shared. Book ids are user-specific so that positions and
 // annotations never collide with any of the six scanned volumes.
 export const editionPath='editions/rst-dc-verses-notes-a5.pdf';
@@ -25,17 +67,20 @@ export function highlightRow(bookId,{page,rects,text},color) {
 
 // Preserve notes on older schemas where deleting a highlight cascades.
 // Only reconnect the notes detached by this action. Never claim other notes.
-export async function eraseQuote(db,uid,bookId,highlightId){
+export async function eraseQuote(db,uid,bookId,highlightId,layerIds=[highlightId]){
   const own=query=>query.eq('user_id',uid).eq('book_id',bookId);
   const links=await result(own(db.from('page_notes').update({highlight_id:null}))
-    .eq('highlight_id',highlightId).select('id'));
+    .in('highlight_id',layerIds).select('id'));
   async function reconnect(id){
     if(links.length)await result(own(db.from('page_notes').update({highlight_id:id}))
       .in('id',links.map(n=>n.id)).is('highlight_id',null));
   }
   let original;
   try{
-    original=await result(own(db.from('highlights').delete()).eq('id',highlightId).select().single());
+    const removed=await result(own(db.from('highlights').delete()).in('id',layerIds).select());
+    original=removed.find(r=>r.id===highlightId)||removed[0];
+    if(!original)throw Error('Missing highlight');
+    if(!original.title)original.title=removed.find(r=>r.title)?.title;
   }catch(error){
     await reconnect(highlightId).catch(()=>{});
     throw error;
