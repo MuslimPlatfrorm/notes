@@ -6,6 +6,33 @@ import assert from 'node:assert/strict';
 import {groupBooks,seriesTitle,parse,matches,href,rows,pageNumber,indexBy} from './app/data.mjs';
 
 import {nearestWord,readingOrder,touchRange} from './app/selection.mjs';
+import {highlightRow,writePageNote} from './app/data.mjs';
+test('the mobile draft matches the database insert schema and the desktop one',()=>{
+  const draft=touchRange(sampleWords(),12,15,100,100,5);
+  const {handles,...desktop}=draft;
+  assert.equal(handles.length,2);
+  const row=highlightRow('1',{...draft,user_id:'ignored',extra:'ignored'},'#ffe14d');
+  assert.deepEqual(row,{book_id:1,page:5,rects:draft.rects,text:'Раз два Раз два',color:'#ffe14d'});
+  assert.deepEqual(row,highlightRow(1,desktop,'#ffe14d'));
+});
+test('notes retain title and body on current and legacy tables',async()=>{
+  const v={title:'А',body:'Б'};
+  assert.deepEqual(await writePageNote(data=>({data}),v),v);
+  const calls=[];
+  const old=await writePageNote(data=>{
+    calls.push(data);
+    return 'title' in data?{error:{code:'PGRST204',message:"Could not find the 'title' column of 'page_notes'"}}:{data};
+  },v);
+  assert.deepEqual(old,{body:'А\n\nБ'});
+  assert.equal(calls.length,2);
+});
+test('never replay an ambiguous or unauthorized note write',async()=>{
+  for(const error of [{code:'42501'},{code:'PGRST204',message:'body'},{message:'offline'}]){
+    let count=0;
+    await assert.rejects(writePageNote(()=>{count++;return {error}},{body:'Текст'}),e=>e===error);
+    assert.equal(count,1);
+  }
+});
 function sampleWords(){
   const words=[];
   for(let i=0;i<6;i++)for(const [x,text,rtl] of [[5,'ب',true],[21,'أ',true],[41,'Раз',false],[65,'два',false]]){
