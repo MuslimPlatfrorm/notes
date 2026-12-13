@@ -86,9 +86,10 @@ function NoteCard({n,go,open,remove,color}){
   const [expanded,expand]=useState(false),[menu,setMenu]=useState(false);
   const ref=useRef(null);
   const quote=n.table==='highlights',text=cleanQuote(n.text);
-  const long=(text.length+(n.body?.length||0)>145)||(n.body?.split('\n').length>4);
+  const long=((n.attached?0:text.length)+(n.body?.length||0)>145)||(n.body?.split('\n').length>4);
   useEffect(()=>{
     if(!menu)return;
+    ref.current?.querySelector('.noteActions')?.scrollIntoView({block:'nearest'});
     const away=e=>{if(!ref.current?.contains(e.target))setMenu(false)};
     const esc=e=>{if(e.key==='Escape'){e.stopPropagation();setMenu(false);ref.current?.querySelector('button')?.focus()}};
     document.addEventListener('pointerdown',away);
@@ -100,11 +101,11 @@ function NoteCard({n,go,open,remove,color}){
       document.removeEventListener('keydown',esc,true);
     };
   },[menu]);
-  return <article className={'noteCard'+(long?' fold':'')+(expanded?' full':'')} style={{'--accent':color}}>
+  return <article className={'noteCard'+(long?' fold':'')+(expanded?' full':'')+(n.attached?' attached':'')} style={{'--accent':color}}>
     <div className="noteBar">
-      <button className="jump" onClick={()=>go(n.page)} title="Перейти к странице">
+      {!n.attached&&<button className="jump" onClick={()=>go(n.page)} title="Перейти к странице">
         <Icon name={quote?'quote':'note'} size={15}/>Стр. {n.page}<Icon name="arrow" size={13}/>
-      </button>
+      </button>}
       {quote&&<button className="icon" title="Добавить заметку к цитате" onClick={()=>open({page:n.page,hid:n.id,quote:text})}><Icon name="note" size={17}/></button>}
       <div className="cardActions" ref={ref}>
         <button className="icon" aria-label={quote?'Действия с цитатой':'Действия с заметкой'} aria-expanded={menu} onClick={()=>setMenu(!menu)}><Icon name="more"/></button>
@@ -115,7 +116,7 @@ function NoteCard({n,go,open,remove,color}){
       </div>
     </div>
     {n.title&&<h3>{n.title}</h3>}
-    {text&&<p dir="auto" className="quoteBody">{text}</p>}
+    {!n.attached&&text&&<p dir="auto" className="quoteBody">{text}</p>}
     {n.body&&<div className="entryBody" dir="auto">{n.body}</div>}
     {long&&<button className="expandQuote" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Свернуть':'Показать полностью'}<Icon name="down" size={14}/></button>}
   </article>;
@@ -417,7 +418,17 @@ function Reader({id,uid,retry}) {
     ...recordMarks.map(m=>({...m,text:cleanQuote(m.text),table:'highlights'})),
     ...recordNotes.map(n=>({...n,table:'page_notes',text:cleanQuote(byId.get(n.highlight_id)?.text)}))
   ].sort((a,b)=>a.page-b.page),[recordMarks,recordNotes,byId]);
-  const items=records.filter(n=>all?matches(q,n.text,n.title,n.body):n.page===cur);
+  const items=useMemo(()=>{
+    const visible=records.filter(n=>all?matches(q,n.text,n.title,n.body):n.page===cur);
+    const parents=new Map(visible.filter(n=>n.table==='highlights').map(n=>[n.id,[]]));
+    const separate=visible.filter(n=>{
+      const group=n.table==='page_notes'&&parents.get(n.highlight_id);
+      if(!group)return true;
+      group.push({...n,attached:true});
+      return false;
+    });
+    return separate.flatMap(n=>n.table==='highlights'?[n,...parents.get(n.id)]:[n]);
+  },[records,all,q,cur]);
   const start=painted?Math.max(1,cur-1):cur, end=!painted?cur:Math.min(total,cur+Math.min(5,Math.ceil((box.current?.clientHeight||1000)/step)));
   return <div className={'viewer'+(panel?' expanded':'')}>
     <ReaderHeader book={book} more>
