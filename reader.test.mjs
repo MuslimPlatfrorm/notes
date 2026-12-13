@@ -56,6 +56,28 @@ test('never replay an ambiguous or unauthorized note write',async()=>{
   }
 });
 
+import {matchingMark,collapseMarks} from './app/data.mjs';
+test('reselection finds the previous colour, including minor touch offsets',()=>{
+  const a={id:1,page:9,book_id:3,text:'Мой текст',rects:[{x:.22,y:.21,w:.25,h:.02}]};
+  const b={...a,id:2,text:'Мой\nтекст',color:'green',rects:[{x:.222,y:.211,w:.251,h:.02}]};
+  const marks=collapseMarks([b,a,{...a,id:3,page:10},{...a,id:4,book_id:8},
+    {...a,id:5,rects:[{x:.22,y:.3,w:.25,h:.02}]},
+    {...a,id:6,text:'Мой',rects:[{x:.22,y:.21,w:.11,h:.02}]}]);
+  assert.equal(marks.length,5);
+  assert.deepEqual(marks[0].layerIds,[2,1]);
+  assert.equal(matchingMark(marks,a).color,'green');
+  assert.equal(matchingMark(marks,{...a,page:8}),undefined);
+  assert.equal(a.layerIds,undefined);
+});
+test('one removal targets all legacy layers, undo creates one highlight',async()=>{
+  const {db,conditions,changes}=quoteStore();
+  const restore=await eraseQuote(db,'me',1,6,[6,2]);
+  assert.ok(conditions.some(([k,v])=>k==='highlight_id'&&v.join(',')==='6,2'));
+  assert.ok(conditions.some(([k,v])=>k==='id'&&v.join(',')==='6,2'));
+  await restore();
+  assert.equal(changes.filter(x=>x[1]==='insert').length,1);
+});
+
 import {eraseQuote} from './app/data.mjs';
 function quoteStore({failDelete=false,failRestore=false}={}){
   const changes=[],conditions=[];
@@ -74,7 +96,7 @@ function quoteStore({failDelete=false,failRestore=false}={}){
         changes.push([table,op,values]);
         if(op==='delete'&&failDelete)return done({error:Error('offline')});
         if(op==='update'&&values.highlight_id===42&&failRestore&&attempts++===0)return done({error:Error('offline')});
-        done({data:op==='update'?[{id:7}]:op==='delete'?{id:6,rects:[{x:0}],page:5,color:'#ffee44',title:'Тема',text:'Цитата'}:{...values,id:42}});
+        done({data:op==='update'?[{id:7}]:op==='delete'?[{id:6,rects:[{x:0}],page:5,color:'#ffee44',title:'Тема',text:'Цитата'}]:{...values,id:42}});
       }
     };
   }};
