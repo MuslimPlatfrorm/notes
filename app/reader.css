@@ -14,33 +14,63 @@
 .page canvas,.textLayer{position:absolute;inset:0;width:100%;height:100%}
 .textLayer{overflow:hidden;forced-color-adjust:none;line-height:1;text-size-adjust:none;-webkit-text-size-adjust:none;z-index:2;user-select:text}
 .textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}
-.textLayer ::selection{background:#247e9660}
+.textLayer ::selection,.textLayer::selection{background:transparent;color:transparent}
 .textLayer br::selection{background:transparent}
-.highlight{position:absolute;opacity:.63;border-radius:3px;mix-blend-mode:multiply;pointer-events:none}
+.highlight{position:absolute;opacity:.52;border-radius:2px;mix-blend-mode:multiply;pointer-events:none}
+.highlight.live{opacity:.64}
+@media(forced-colors:active){.textLayer ::selection{background:Highlight;color:HighlightText}}
 .renderRetry{position:absolute;top:24px;left:8px;z-index:3}
-.panel{width:clamp(310px,27vw,400px);background:var(--paper);border-left:1px solid var(--line);overflow:auto;padding:20px;display:flex;flex-direction:column;gap:16px}
+.panel{
+  width:clamp(314px,28vw,396px);background:var(--bg);border-left:1px solid var(--line);overflow:auto;
+  padding:0 18px 24px;display:flex;flex-direction:column;gap:14px;scrollbar-width:thin;overscroll-behavior:contain
+}
 .panel>*{flex:none}
-.panel .row button{padding:0 12px}
-.panel .row .icon{padding:0}
-.annotation{border-left:3px solid;background:var(--bg);border-radius:9px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
-.annotation>p{font:15px/1.6 var(--serif);margin:6px 0}
-.jump{background:none;color:var(--green);min-height:30px;padding:0;font-size:13px}
-.jump:hover{background:var(--active)}
+.noteTitle{padding:21px 0 1px}
+.noteTitle h2{font-size:23px}
+.panel .segments{background:color-mix(in srgb,var(--sub) 10%,var(--bg))}
+.panel .segments button{min-height:38px;font-size:14px;font-weight:500;white-space:nowrap}
+.panel .writeNote{min-height:44px;gap:9px;font-size:14px}
+.panel .noteSearch{margin:0;min-height:42px}
+.noteSearch input:not([type=checkbox]){height:42px;font-size:14px}
+.blankNotes{display:grid;justify-items:center;gap:14px;padding:24px 12px;color:var(--green);font-size:14px;text-align:center}
+.noteCard{background:var(--paper);border:1px solid var(--line);box-shadow:0 2px 6px #19322506;border-radius:16px;padding:10px 15px 15px;overflow-wrap:anywhere}
+.noteBar{display:flex;align-items:center;gap:1px;margin:0 -7px 8px -4px}
+.noteBar .icon{min-width:34px;min-height:36px;border-radius:10px;color:var(--sub)}
+.noteBar .icon:hover{color:var(--green)}
+.jump,.expandQuote{background:none;color:var(--green);min-height:33px;padding:0 5px;font-weight:500;font-size:13px;border-radius:8px;gap:6px;margin-right:auto}
+.jump:hover,.expandQuote:hover{background:var(--active)}
+.jump svg:last-child{transform:rotate(-40deg)}
+.noteCard h3{margin:7px 0 10px;font-size:16px;line-height:1.35}
+.quoteBody{font:400 15px/1.65 var(--serif);border-inline-start:3px solid var(--accent);padding-inline-start:11px;color:var(--ink);white-space:normal;hyphens:auto}
+.entryBody{font-size:15px;line-height:1.6;white-space:pre-wrap}
+.quoteBody+.entryBody{margin-top:12px}
+.noteCard.fold:not(.full) :is(.quoteBody,.entryBody){display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.noteCard.fold:not(.full) .quoteBody:has(+.entryBody){-webkit-line-clamp:2;color:var(--sub)}
+.expandQuote{margin:9px 0 -6px -5px}
+.expandQuote[aria-expanded=true] svg{transform:rotate(180deg)}
+.marker .eraseMark,.noteBar .eraseMark:is(:hover,:focus-visible){color:var(--red)}
+.eraseMark:hover{background:var(--danger-bg)}
+.pdfLoading{margin:auto;min-width:min(300px,95vw);padding-bottom:20vh;color:var(--green)}
+.pdfLoading::after{content:'';height:4px;width:210px;border-radius:8px;background:linear-gradient(90deg,var(--line),var(--green),var(--line));background-size:230% 100%;animation:shimmer 1.6s ease infinite}
 .panelBtn{display:none}
 .pager,.marker{background:var(--paper);justify-content:center;gap:6px;padding:8px 0 max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
 .pager input:not([type=checkbox]){width:64px;text-align:center;padding:6px}
 .pager .ghost{padding:0 5px}
 .marker{position:fixed;transform:translateX(-50%);z-index:6;border:1px solid var(--line);box-shadow:0 7px 25px #0e292433;border-radius:17px;padding:6px;max-width:calc(100vw - 12px);gap:1px;user-select:none;touch-action:manipulation}
 .marker .icon{min-height:40px;min-width:36px;border-radius:11px}
-.marker .icon span{width:24px;height:24px;background:var(--swatch);border-radius:50%;border:1px solid #12231f19;transition:transform .15s}
+.marker .icon span{display:grid;place-items:center;color:#142c28;width:24px;height:24px;background:var(--swatch);border-radius:50%;border:1px solid #12231f19;transition:transform .15s}
+.marker .icon[aria-pressed=true] span{outline:2px solid var(--green);outline-offset:2px}
 .marker .icon:hover span{transform:scale(1.09)}
 .marker .makeNote{min-height:40px;padding:0 9px;gap:6px;font-size:14px;margin:0 3px}
 .panel .segments{gap:4px}
 .panel .segments button{flex:1;background:transparent;color:var(--sub);padding:0 5px}
 .panel .segments [aria-pressed=true]{background:var(--paper);box-shadow:0 2px 6px #142a2517;color:var(--green)}
-@media(max-width:350px){.marker .makeNote svg{display:none}.marker .icon{min-width:33px}}
+@media(max-width:405px){.marker:has(.eraseMark) .makeNote span{display:none}.marker .makeNote{min-width:39px;padding:0 6px}}
+@media(max-width:350px){.marker .makeNote span{display:none}.marker .icon{min-width:33px}}
 @media(max-width:850px){
   .panel{display:none}.expanded .panel{display:flex;position:absolute;inset:5% 0 0 auto;z-index:4;width:min(100%,400px);border-radius:18px 0 0 0;box-shadow:0 0 0 100vmax #071c1f55}
+  .expanded .panel .noteTitle{padding-top:12px}
+  .noteBar .icon{min-height:40px;min-width:40px}
   .panelBtn{display:flex;font-size:13px;padding:0 11px;min-height:38px}
   .pager{gap:1px;font-size:14px}.pager form{gap:5px}.pager input:not([type=checkbox]){width:49px}.pager .ghost{padding:0 3px}
   .readerHead{min-height:58px;padding:6px}.readerHead .row{gap:1px}.readerHead .icon{min-width:36px}
