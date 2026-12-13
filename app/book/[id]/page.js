@@ -2,7 +2,7 @@
 import { useState,useEffect,useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import { supabase as db } from '../../../lib/supabase';
-import { useUser,Auth,ReaderHeader,Bookmark,Editor,Icon,Failure,fetchRows } from '../../ui';
+import { useUser,Auth,ReaderHeader,Bookmark,Editor,ConfirmAction,Icon,Failure,fetchRows } from '../../ui';
 import { indexBy,rows,result,remember,read,write,matches } from '../../data.mjs';
 
 export default function Book() {
@@ -57,7 +57,6 @@ function TextReader({id,user}) {
   }
   function resize(delta){const next=Math.max(16,Math.min(34,size+delta));zoom(next);write('size',next)}
   async function remove(n){
-    if(!confirm('Удалить заметку?'))return;
     try{await result(db.from('notes').delete().eq('id',n.id).select('id').single());setNotes(old=>old.filter(x=>x.id!==n.id))}
     catch{fail('Не удалось удалить заметку.')}
   }
@@ -84,10 +83,11 @@ function TextReader({id,user}) {
         <div className="para" dir={book.rtl?'rtl':'auto'} style={{fontSize:size}}>{p.text}</div>
         {byPassage.get(p.id)?.map(n=><div key={n.id} className="record"><span dir="auto">{n.body}</span>
           <button className="icon" title="Редактировать" onClick={()=>open({pid:p.id,n})}><Icon name="note"/></button>
-          <button className="icon" title="Удалить заметку" onClick={()=>remove(n)}><Icon name="trash"/></button></div>)}
+          <button className="icon" title="Удалить заметку" onClick={()=>open({deleting:n})}><Icon name="trash"/></button></div>)}
       </article>)}
       {sec&&<div className="row spread"><button className="outline" disabled={!index} onClick={()=>go(index-1)}>Назад</button><small>{index+1} / {sections.length}</small><button disabled={index===sections.length-1} onClick={()=>go(index+1)}>Далее</button></div>}
     </main>
+    {modal?.deleting&&<ConfirmAction title="Удалить заметку?" close={close} accept={()=>remove(modal.deleting)}>Восстановить текст заметки после удаления не получится.</ConfirmAction>}
     {modal==='auth'&&<Auth close={close}/>}
     {modal?.bm&&<Bookmark close={close} book={book} passage={modal.bm}/>}
     {modal?.pid&&<Editor title={'Заметка · '+sec.title} fields={[[ 'body','Ваш текст',modal.n?.body]]} close={close} save={async v=>{

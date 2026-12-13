@@ -1,6 +1,6 @@
 // One signed, in-memory PDF per tab. No bytes, URLs or reading data in persistent caches.
 import {supabase as db} from '../lib/supabase.js';
-import {result,pageNumber,read} from './data.mjs';
+import {editionPath,result,pageNumber,read} from './data.mjs';
 import {lookupBook} from './catalog.mjs';
 
 const CHUNK=131072;
@@ -54,7 +54,7 @@ async function readWhole(response,entry){
 }
 
 async function source(url,entry){
-  const init={signal:entry.controller.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'};
+  const init={signal:entry.controller.signal,credentials:'omit',cache:entry.path===editionPath?'default':'no-store',referrerPolicy:'no-referrer'};
   const get=(begin,end)=>fetch(url,{...init,headers:{Range:'bytes='+begin+'-'+(end-1)}});
   // Some storage CDNs hide Content-Range and Accept-Ranges from JavaScript.
   // An actual 206 response plus the HEAD length still permits random access.
@@ -243,7 +243,8 @@ async function open(entry,book){
 async function original(entry,book){
   const libPromise=engine();
   const bucket=db.storage.from('pdfs');
-  const signing=bucket.createSignedUrl(book.pdf_path,3600);
+  const signing=book.pdf_path===editionPath?{data:{signedUrl:'/'+editionPath}}:
+    bucket.createSignedUrl(book.pdf_path,3600);
   const [lib,signed]=await Promise.all([libPromise,signing]);
   const signal=entry.controller.signal;
   if(signal.aborted)throw Error('closed');

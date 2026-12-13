@@ -9,6 +9,8 @@ import {cacheBooks} from './catalog.mjs';
 import {accountName,passwordIssue,authenticate,authMessage,credentials,isLegacy} from './account.mjs';
 
 const paths = {
+  copy:'M9 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1',
+  undo:'M9 5l-6 6 6 6M3 11h11a7 7 0 0 1 7 7v1',
   mail:'M3 5h18v14H3zM3 6l9 7 9-7',
   lock:'M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2zM7 10V7a5 5 0 0 1 10 0v3m-5 5v2',
   eye:'M2 12Q12 -3 22 12 12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
@@ -282,20 +284,62 @@ export function Auth({close}) {
   </Modal>;
 }
 
-export function Editor({title, fields, save, close, action='Сохранить'}) {
+export function ConfirmAction({title,children,close,accept}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState(false);
+  async function submit(){
+    if(busy)return;
+    setBusy(true);
+    try{await accept();close()}catch{setError(true);setBusy(false)}
+  }
+  return <Modal title={title} kind="confirmSheet" busy={busy} icon="trash" close={close}>
+    <p>{children}</p>
+    {error&&<p role="alert">Не удалось удалить. Проверьте соединение.</p>}
+    <div className="dialogActions">
+      <button className="ghost" disabled={busy} onClick={close}>Отмена</button>
+      <button className="dangerAction" disabled={busy} onClick={submit}>{busy?'Удаляем…':'Удалить'}</button>
+    </div>
+  </Modal>;
+}
+
+export function Editor({title,subtitle,quote,fields,save,close,action='Сохранить'}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [discard,ask]=useState(false), form=useRef(null);
+  const isNote=fields.some(([name])=>name==='body');
+  const first=isNote?'body':fields[0][0];
+  const icon=first==='label'?'bookmark':'note';
+  function requestClose(){
+    if(busy)return;
+    if(discard){ask(false);return}
+    const data=new FormData(form.current);
+    if(fields.some(([key,,initial])=>data.get(key)!==String(initial??'')))ask(true);
+    else close();
+  }
   async function submit(e){
     e.preventDefault();
+    if(busy||discard)return;
     const values=Object.fromEntries([...new FormData(e.currentTarget)].map(([k,v])=>[k,v.trim()]));
     if(!Object.values(values).some(Boolean)) return setError('Заполните хотя бы одно поле.');
     setBusy(true);
     try{await save(values);close()}catch(err){setError('Не удалось сохранить. Проверьте подключение и повторите попытку.')}finally{setBusy(false)}
   }
-  return <Modal title={title} icon={fields[0][0]==='label'?'bookmark':'note'} close={close} busy={busy}>
-    <form className="stack" onSubmit={submit} onKeyDown={e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault(); if(!busy)e.currentTarget.requestSubmit()}}}>
-      {fields.map(([name,label,value],i)=><label key={name}>{label}{name==='body'?<textarea data-initial={i===0?true:undefined} name={name} defaultValue={value||''} dir="auto" rows="6"/>:<input data-initial={i===0?true:undefined} name={name} defaultValue={value||''} maxLength="160"/>}</label>)}
-      {error && <p role="alert">{error}</p>}
-      <div className="dialogActions"><button type="button" className="ghost" disabled={busy} onClick={close}>Отмена</button><button disabled={busy}><Icon name="check"/>{busy?'Сохранение…':action}</button></div>
+  return <Modal title={title} subtitle={subtitle} kind={'editSheet'+(isNote?' writing':'')} icon={icon} close={requestClose} busy={busy}>
+    {quote&&<blockquote className="contextQuote" dir="auto">{quote}</blockquote>}
+    <form className="stack" ref={form} onSubmit={submit} onInput={()=>{setError('');ask(false)}} onKeyDown={e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();if(!busy&&!discard)e.currentTarget.requestSubmit()}}}>
+      {fields.map(([name,label,value])=>isNote?
+        name==='body'?<textarea key={name} data-initial aria-label={label} name={name} defaultValue={value||''} placeholder="Запишите мысль…" dir="auto" rows="5"/>:
+        <input key={name} aria-label={label} name={name} defaultValue={value||''} dir="auto" maxLength="160" placeholder="Заголовок (необязательно)"/>:
+        <label key={name}>{label}<input data-initial={name===first?true:undefined} name={name} defaultValue={value||''} maxLength="160"/></label>)}
+      {error&&<p role="alert">{error}</p>}
+      {discard?<div className="discardPrompt">
+        <p role="status">Закрыть без сохранения?</p>
+        <div className="dialogActions">
+          <button type="button" className="ghost" onClick={()=>ask(false)}>Продолжить</button>
+          <button type="button" className="dangerAction" onClick={close}>Не сохранять</button>
+        </div>
+      </div>:<div className="dialogActions">
+        <button type="button" className="ghost" disabled={busy} onClick={requestClose}>Отмена</button>
+        <button type="submit" disabled={busy}><Icon name="check" size={17}/>{busy?'Сохранение…':action}</button>
+      </div>}
     </form>
   </Modal>;
 }

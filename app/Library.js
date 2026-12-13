@@ -2,8 +2,8 @@
 import { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
 import Link from 'next/link';
 import { supabase as db } from '../lib/supabase';
-import { Auth, Brand, Editor, Failure, Icon, Modal, Theme, useUser, fetchRows } from './ui';
-import { clean, groupBooks, href, matches, normalize, seriesTitle, read, result, rows, write } from './data.mjs';
+import { Auth, Brand, Editor, ConfirmAction, Failure, Icon, Modal, Theme, useUser, fetchRows } from './ui';
+import { collapseMarks, editionPath, openEdition, clean, groupBooks, href, matches, normalize, seriesTitle, read, result, rows, write } from './data.mjs';
 import {prepareEngine,warmBook} from './pdfSource.mjs';
 import {cacheBooks} from './catalog.mjs';
 import {cleanQuote} from './selection.mjs';
@@ -15,6 +15,32 @@ const tabs = {books:'Библиотека',note:'Заметки',bookmark:'За�
 const filters = ['Все книги','Избранное','Мои книги'];
 const sortNames = ['По названию','Сначала новые','По автору'];
 const cache = new Map();
+
+function EditionChoice({uid,books,login,ready}) {
+  const book=books?.find(b=>b.owner_id===uid&&b.pdf_path===editionPath);
+  const [busy,working]=useState(false),[error,fail]=useState(false);
+  const lock=useRef(false);
+  async function start(){
+    if(uid==='guest')return login();
+    if(lock.current)return;
+    lock.current=true;working(true);fail(false);
+    try{
+      const get=()=>openEdition(db,uid);
+      const b=await (navigator.locks?navigator.locks.request('only-bible:'+uid,get):get());
+      if(b?.id){cache.delete(uid);location.assign(href(b));return}
+      throw Error('book');
+    }catch{fail(true);working(false);lock.current=false}
+  }
+  const label=<><Icon name="book" size={21}/><span><strong>Электронная версия</strong>
+    <em>{busy?'Добавляем в «Мои книги»…':'Синодальный перевод · 7,3 МБ'}</em></span><Icon name="right" size={17}/></>;
+  return <section className="edition">
+    {book?<Link href={href(book)} prefetch={false} onPointerDown={()=>warmBook(uid,book,true)}>{label}</Link>:
+      <button disabled={busy||!ready} onClick={start}>{label}</button>}
+    {error?<p role="alert">Не удалось открыть издание. Попробуйте ещё раз.</p>:
+      <p>Текст со сносками от <a href="https://only.bible/ru/downloads/rst-dc/" target="_blank" rel="noreferrer">Only Bible</a>. Своя нумерация страниц и отдельные заметки.{!book&&(uid==='guest'?' Войдите для чтения.':' При открытии появится в «Моих книгах».')}</p>}
+    <h3>Оригинал по частям</h3>
+  </section>;
+}
 
 export default function Home({initial=[]}) {
   const user=useUser();
@@ -90,8 +116,8 @@ function Library({user,uid,initial}) {
     const next=favorites.includes(key)?favorites.filter(x=>x!==key):[...favorites,key];
     fav(next);write('favorites.'+uid,next);
   }
-  async function remove(book) {
-    if(!confirm('Удалить «'+clean(book.title)+'» вместе с заметками и закладками? Это действие нельзя отменить.'))return;
+  const remove=book=>show({deleting:book});
+  async function deleteBook(book) {
     try{
       await result(db.from('books').delete().eq('id',book.id).eq('owner_id',uid).select('id').single());
       cacheBooks(null);cache.delete(uid);setBooks(old=>old.filter(b=>b.id!==book.id));close();
@@ -148,11 +174,15 @@ function Library({user,uid,initial}) {
           </div>}
       </>:!user?<div className="empty"><Icon name={tab} size={34}/><h2>{tab==='note'?'Личные заметки':'Ваши закладки'}</h2><p>Войдите, чтобы вернуться к сохранённым фрагментам книг.</p><button onClick={()=>show('auth')}>Войти</button></div>:
         <Collection key={tab} tab={tab} query={query} books={books} uid={uid}/>}
+      {modal?.deleting&&<ConfirmAction title="Удалить книгу?" close={close} accept={()=>deleteBook(modal.deleting)}>
+        «{clean(modal.deleting.title)}» и все её заметки и закладки будут удалены без возможности восстановления.
+      </ConfirmAction>}
       {modal==='auth'&&<Auth close={close}/>}
       {modal==='add'&&user&&<ImportBook uid={uid} close={close} added={b=>{
         cache.delete(uid);setBooks(old=>[b,...(old||[])]);search('');setFilter(2);refresh(x=>x+1);close();
       }}/>}
-      {modal?.parts&&<Modal title={modal.name} close={close} icon="layers" subtitle="Выберите часть для чтения"><div className="stack parts">
+      {modal?.parts&&<Modal title={modal.name} close={close} icon="layers" subtitle={normalize(modal.name)==='библия'?'':'Выберите часть для чтения'}><div className="stack parts">
+        {normalize(modal.name)==='библия'&&modal.first.owner_id===null&&<EditionChoice uid={uid} books={books} login={()=>show('auth')} ready={ready}/>}
         {modal.parts.map((b,i)=><div key={b.id} className="row">
           <Link className="part" href={href(b)} {...intent(b)}><small>{b.part||i+1}</small><span>{clean(b.title)}</span><Icon name="right"/></Link>
           {user&&b.owner_id===uid&&<button className="icon" title="Удалить часть" onClick={()=>remove(b)}><Icon name="trash"/></button>}
@@ -207,11 +237,11 @@ function Collection({tab,query,books,uid}) {
   useEffect(()=>{
     const c=new AbortController();
     const tables=bm?['bookmarks']:['notes','page_notes','highlights'];
-    Promise.allSettled(tables.map(t=>fetchRows(t,null,c.signal,uid,t==='highlights'?'id,book_id,page,title,text,created_at':'*')))
+    Promise.allSettled(tables.map(t=>fetchRows(t,null,c.signal,uid,t==='highlights'?'id,book_id,page,title,text,created_at,rects':'*')))
       .then(results=>{
         if(c.signal.aborted)return;
         fail(tables.filter((_,i)=>results[i].status==='rejected'));
-        set(results.flatMap((r,i)=>(r.value||[]).map(x=>({...x,table:tables[i]}))).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)));
+        set(results.flatMap((r,i)=>(tables[i]==='highlights'?collapseMarks(r.value||[]):r.value||[]).map(x=>({...x,table:tables[i]}))).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)));
       });
     return ()=>c.abort();
   },[bm,reload,uid]);
@@ -238,10 +268,11 @@ function Collection({tab,query,books,uid}) {
       <Link prefetch={false} onPointerDown={()=>warmBook(uid,byId.get(n.book_id),true)} href={href(byId.get(n.book_id),n)}><small>{clean(byId.get(n.book_id).title)} {n.page?' · стр. '+n.page:''} {n.group_name&&' · '+n.group_name}</small>
         <h3>{n.title||n.label||(bm?'Закладка':'')}</h3><p dir="auto">{n.body||cleanQuote(n.text)}</p></Link>
       {bm&&<><button className="icon" title="Изменить" onClick={()=>open(n)}><Icon name="note"/></button>
-        <button className="icon" title="Удалить" onClick={async()=>{if(confirm('Удалить закладку?')){
-          try{await result(db.from('bookmarks').delete().eq('id',n.id).select('id').single());select('');retry(x=>x+1)}catch{fail(['bookmarks'])}
-        }}}><Icon name="trash"/></button></>}
+        <button className="icon" title="Удалить" onClick={()=>open({deleting:n})}><Icon name="trash"/></button></>}
     </div>)}
-    {edit&&<Editor title="Изменить закладку" close={()=>open(null)} fields={[[ 'label','Название',edit.label],['group_name','Группа',edit.group_name]]} save={async v=>{await result(db.from('bookmarks').update(v).eq('id',edit.id).select('id').single());select('');retry(x=>x+1)}}/>}
+    {edit?.deleting&&<ConfirmAction title="Удалить закладку?" close={()=>open(null)} accept={async()=>{
+      await result(db.from('bookmarks').delete().eq('user_id',uid).eq('id',edit.deleting.id).select('id').single());select('');retry(x=>x+1);
+    }}>{edit.deleting.label||'Закладка'} будет удалена. Текст книги и заметки сохранятся.</ConfirmAction>}
+    {edit&&!edit.deleting&&<Editor title="Изменить закладку" close={()=>open(null)} fields={[[ 'label','Название',edit.label],['group_name','Группа',edit.group_name]]} save={async v=>{await result(db.from('bookmarks').update(v).eq('id',edit.id).select('id').single());select('');retry(x=>x+1)}}/>}
   </section>;
 }

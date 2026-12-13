@@ -3,7 +3,7 @@ import { memo,useState,useRef,useEffect,useLayoutEffect,useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import { supabase as db } from '../../../lib/supabase';
 import { useUser,Auth,ReaderHeader,Bookmark,Editor,Modal,Theme,Icon,Failure,fetchRows } from '../../ui';
-import { highlightRow,writePageNote,indexBy,matches,result,remember,read,pageNumber } from '../../data.mjs';
+import { collapseMarks,matchingMark,eraseQuote,highlightRow,writePageNote,indexBy,matches,result,remember,read,pageNumber } from '../../data.mjs';
 
 const colors=['#ffe14d','#8de07a','#ff9fcb','#7cc6ff'];
 import {connectPdf,clearPdf,previewFor} from '../../pdfSource.mjs';
@@ -83,20 +83,40 @@ function Line({r,color,active}){
 }
 
 function NoteCard({n,go,open,remove,color}){
-  const [expanded,expand]=useState(false);
+  const [expanded,expand]=useState(false),[menu,setMenu]=useState(false);
+  const ref=useRef(null);
   const quote=n.table==='highlights',text=cleanQuote(n.text);
-  const long=(text.length+(n.body?.length||0)>145)||(n.body?.split('\n').length>4);
-  return <article className={'noteCard'+(long?' fold':'')+(expanded?' full':'')} style={{'--accent':color}}>
+  const long=((n.attached?0:text.length)+(n.body?.length||0)>145)||(n.body?.split('\n').length>4);
+  useEffect(()=>{
+    if(!menu)return;
+    ref.current?.querySelector('.noteActions')?.scrollIntoView({block:'nearest'});
+    const away=e=>{if(!ref.current?.contains(e.target))setMenu(false)};
+    const esc=e=>{if(e.key==='Escape'){e.stopPropagation();setMenu(false);ref.current?.querySelector('button')?.focus()}};
+    document.addEventListener('pointerdown',away);
+    document.addEventListener('focusin',away);
+    document.addEventListener('keydown',esc,true);
+    return ()=>{
+      document.removeEventListener('pointerdown',away);
+      document.removeEventListener('focusin',away);
+      document.removeEventListener('keydown',esc,true);
+    };
+  },[menu]);
+  return <article className={'noteCard'+(long?' fold':'')+(expanded?' full':'')+(n.attached?' attached':'')} style={{'--accent':color}}>
     <div className="noteBar">
-      <button className="jump" onClick={()=>go(n.page)} title="Перейти к странице">
+      {!n.attached&&<button className="jump" onClick={()=>go(n.page)} title="Перейти к странице">
         <Icon name={quote?'quote':'note'} size={15}/>Стр. {n.page}<Icon name="arrow" size={13}/>
-      </button>
-      {quote&&<button className="icon" title="Добавить заметку к цитате" onClick={()=>open({page:n.page,hid:n.id})}><Icon name="plus" size={17}/></button>}
-      {(!quote||Object.hasOwn(n,'title'))&&<button className="icon" title={quote?'Изменить заголовок':'Редактировать заметку'} onClick={()=>open(quote?{hl:n}:{page:n.page,n})}><Icon name="note" size={16}/></button>}
-      <button className="icon eraseMark" title={quote?'Убрать выделение':'Удалить заметку'} onClick={()=>remove(n)}><Icon name={quote?'erase':'trash'} size={17}/></button>
+      </button>}
+      {quote&&<button className="icon" title="Добавить заметку к цитате" onClick={()=>open({page:n.page,hid:n.id,quote:text})}><Icon name="note" size={17}/></button>}
+      <div className="cardActions" ref={ref}>
+        <button className="icon" aria-label={quote?'Действия с цитатой':'Действия с заметкой'} aria-expanded={menu} onClick={()=>setMenu(!menu)}><Icon name="more"/></button>
+        {menu&&<div className="noteActions" onClick={()=>setMenu(false)}>
+          {(!quote||Object.hasOwn(n,'title'))&&<button onClick={()=>open(quote?{hl:n}:{page:n.page,n,quote:text})}><Icon name="note" size={16}/>{quote?'Изменить заголовок':'Редактировать'}</button>}
+          <button className="eraseMark" onClick={()=>remove(n)}><Icon name={quote?'erase':'trash'} size={17}/>{quote?'Убрать выделение':'Удалить заметку'}</button>
+        </div>}
+      </div>
     </div>
     {n.title&&<h3>{n.title}</h3>}
-    {text&&<p dir="auto" className="quoteBody">{text}</p>}
+    {!n.attached&&text&&<p dir="auto" className="quoteBody">{text}</p>}
     {n.body&&<div className="entryBody" dir="auto">{n.body}</div>}
     {long&&<button className="expandQuote" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Свернуть':'Показать полностью'}<Icon name="down" size={14}/></button>}
   </article>;
@@ -173,6 +193,7 @@ function Reader({id,uid,retry}) {
   },[painted,doc,cur]);
   // Fetch nearby coordinates only after the first page is visible.
   // Request the whole searchable index without coordinates on demand.
+  const loadedBlock=useRef(-1);
   const block=Math.floor((cur-1)/10);
   const [index,setIndex]=useState(null);
   useEffect(()=>{
@@ -181,7 +202,7 @@ function Reader({id,uid,retry}) {
     const range=[Math.max(1,block*10-4),block*10+16];
     for(const [table,set] of [['highlights',setMarks],['page_notes',setNotes]]){
       fetchRows(table,id,c.signal,uid,'*',range)
-        .then(data=>{if(!c.signal.aborted)set(data)})
+        .then(data=>{if(!c.signal.aborted){if(table==='highlights')loadedBlock.current=block;set(data)}})
         .catch(()=>{if(!c.signal.aborted)warn('Не все записи удалось загрузить.')});
     }
     return ()=>c.abort();
@@ -189,8 +210,8 @@ function Reader({id,uid,retry}) {
   useEffect(()=>{
     if(!all||!painted)return;
     const c=new AbortController();
-    setIndex(null);
-    Promise.all([fetchRows('highlights',id,c.signal,uid,'id,page,title,text,color'),
+    // Keep existing results visible while refreshing.
+    Promise.all([fetchRows('highlights',id,c.signal,uid,'id,page,title,text,color,rects'),
       fetchRows('page_notes',id,c.signal,uid)])
       .then(([marks,notes])=>{if(!c.signal.aborted)setIndex({marks,notes})})
       .catch(()=>{if(!c.signal.aborted)warn('Не удалось загрузить записи всей книги.')});
@@ -240,10 +261,11 @@ function Reader({id,uid,retry}) {
     if(!box.current)return;
     const view=box.current.getBoundingClientRect();
     const center=(bounds.left+bounds.right)/2;
-    const inset=Math.min(191,window.innerWidth/2);
-    const above=bounds.top-73;
-    place({left:Math.max(inset,Math.min(window.innerWidth-inset,center)),
-      top:Math.max(view.top+3,above>view.top?above:Math.min(view.bottom-66,bounds.bottom+14))});
+    const inset=Math.min(166,view.width/2);
+    const bottom=view.bottom-58;
+    const above=bounds.top-59;
+    place({left:Math.max(view.left+inset,Math.min(view.right-inset,center)),
+      top:above>=view.top+4?above:bounds.bottom+60<=view.bottom?bounds.bottom+13:bottom});
   }
   function capture(){
     if(touch.current)return;
@@ -260,11 +282,11 @@ function Reader({id,uid,retry}) {
     if(bounds.bottom<view.top || bounds.top>view.bottom)return select(null);
     position(bounds);
     pick(null);
-    select({page:+el.closest('[data-page]').dataset.page,rects,text:text.slice(0,1500)});
+    select({page:+el.closest('[data-page]').dataset.page,rects,full:text,text:text.slice(0,1500)});
   }
   async function copySelection(){
     try{
-      await navigator.clipboard.writeText(cleanQuote((saved||selection).text));
+      await navigator.clipboard.writeText(cleanQuote(saved?.text||selection?.full||selection?.text));notify('Текст скопирован');
       clearSelection();
     }catch{copyFail(true)}
   }
@@ -292,7 +314,7 @@ function Reader({id,uid,retry}) {
   }
   useEffect(()=>{
     function change(){cancelAnimationFrame(selFrame.current);selFrame.current=requestAnimationFrame(capture)}
-    function escape(e){if(e.key==='Escape'&&!document.querySelector('dialog[open]'))clearSelection()}
+    function escape(e){if(e.key==='Escape'&&!document.querySelector('dialog[open]')){clearSelection();toggle(false)}}
     function end(){if(!touch.current){setDragging(false);change()}}
     function reset(){if(touch.current)clearSelection();else{pick(null);change()}}
     document.addEventListener('selectionchange',change);
@@ -310,19 +332,32 @@ function Reader({id,uid,retry}) {
     };
   },[]);
   async function mark(color,annotate,source={saved,selection}){
-    const target=source.saved,draft=source.selection;
+    const draft=source.selection;
+    let target=source.saved||matchingMark(visibleMarks,draft,doc?.ratio);
     if(saving||(!target&&!draft))return;
-    if(target&&annotate){
-      open({page:target.page,hid:target.id});clearSelection();return;
-    }
-    if(target&&target.color===color){clearSelection();return}
     setSaving(true);
     try{
-      const data=await result((target?db.from('highlights').update({color}).eq('id',target.id).eq('user_id',uid).eq('book_id',id):
-        db.from('highlights').insert(highlightRow(id,draft,color))).select().single());
+      // The first page may be painted before its annotations arrive.
+      if(!target&&draft&&loadedBlock.current!==block){
+        const list=await fetchRows('highlights',id,new AbortController().signal,uid,'*',[draft.page,draft.page]);
+        target=matchingMark(collapseMarks(list.filter(m=>!erased.has(m.id)),doc?.ratio),draft,doc?.ratio);
+      }
+      if(target&&annotate){
+        open({page:target.page,hid:target.id,quote:target.text});clearSelection();return;
+      }
+      if(target&&target.color===color){clearSelection();return}
+      let data;
+      if(target){
+        const updated=await result(db.from('highlights').update({color}).in('id',target.layerIds||[target.id])
+          .eq('user_id',uid).eq('book_id',id).select());
+        data=updated.find(m=>m.id===target.id);
+        if(!data)throw Error('Missing highlight');
+      }else{
+        data=await result(db.from('highlights').insert(highlightRow(id,draft,color)).select().single());
+      }
       setFailedMark(null);
       changed(x=>x+1);setMarks(old=>[data,...old.filter(m=>m.id!==data.id)]);clearSelection();
-      if(annotate)open({page:data.page,hid:data.id});
+      if(annotate)open({page:data.page,hid:data.id,quote:data.text});
     }catch(error){
       const reason=error?.code==='42501'||error?.code==='PGRST301'
         ?'Проверьте, что вы вошли в аккаунт и у вас есть доступ к книге.'
@@ -330,30 +365,86 @@ function Reader({id,uid,retry}) {
       setFailedMark({source,color,annotate,reason});
     }finally{setSaving(false)}
   }
-  function remove(item){clearSelection();askRemove(item)}
+  // Hide immediately in every view, including results arriving from earlier reads.
+  const [erased,setErased]=useState(()=>new Set());
+  const [undos,setUndos]=useState([]),[notice,notify]=useState('');
+  const [restoring,restoreBusy]=useState(false);
+  const recent=undos.at(-1);
+  useEffect(()=>{
+    if(!notice)return;
+    const timeout=setTimeout(()=>notify(''),3600);
+    return ()=>clearTimeout(timeout);
+  },[notice]);
+  useEffect(()=>{
+    if(!recent||restoring||modal||selection||saved||pendingRemove||notice)return;
+    const timer=setTimeout(()=>setUndos([]),8000);
+    return ()=>clearTimeout(timer);
+  },[recent,restoring,modal,selection,saved,pendingRemove,notice]);
+  function remove(item){
+    clearSelection();
+    if(item.table!=='highlights'){askRemove(item);return}
+    if(erased.has(item.id))return;
+    const ids=item.layerIds||[item.id];
+    setErased(old=>new Set([...old,...ids]));
+    const action={id:item.id};
+    setUndos(old=>[...old,action]);
+    notify('');
+    action.done=eraseQuote(db,uid,id,item.id,ids).then(undo=>{
+      setMarks(old=>old.filter(m=>!ids.includes(m.id)));
+      setNotes(old=>old.map(n=>ids.includes(n.highlight_id)?{...n,highlight_id:null}:n));
+      return undo;
+    }).catch(()=>{
+      setErased(old=>{const next=new Set(old);for(const key of ids)next.delete(key);return next});
+      setUndos(old=>old.filter(x=>x!==action));
+      notify('Не удалось снять выделение');
+      changed(x=>x+1);
+      return null;
+    });
+  }
+  async function undoErase(){
+    if(!recent||restoring)return;
+    restoreBusy(true);
+    try{
+      const restore=await recent.done;
+      if(!restore)return;
+      const row=await restore();
+      setMarks(old=>[row,...old.filter(n=>n.id!==row.id)]);
+      setUndos(old=>old.filter(x=>x!==recent));
+      changed(x=>x+1);
+    }catch{notify('Не удалось отменить. Попробуйте ещё раз')}
+    finally{restoreBusy(false)}
+  }
   async function confirmRemove(){
     if(saving||!pendingRemove)return;
-    const item=pendingRemove,hl=item.table==='highlights';
     setSaving(true);
     try{
-      // Retain notes as independent page notes even on installations with ON DELETE CASCADE.
-      if(hl)await result(db.from('page_notes').update({highlight_id:null}).eq('user_id',uid).eq('book_id',id).eq('highlight_id',item.id));
-      await result(db.from(item.table).delete().eq('user_id',uid).eq('id',item.id).select('id').single());
-      if(hl)setMarks(old=>old.filter(m=>m.id!==item.id));
-      setNotes(old=>hl?old.map(n=>n.highlight_id===item.id?{...n,highlight_id:null}:n):old.filter(n=>item.id!==n.id));
+      await result(db.from('page_notes').delete().eq('user_id',uid).eq('book_id',id).eq('id',pendingRemove.id).select('id').single());
+      setNotes(old=>old.filter(n=>n.id!==pendingRemove.id));
       changed(x=>x+1);
-    }catch{warn('Не удалось удалить запись. Обновите список.');toggle(true)}
+    }catch{notify('Не удалось удалить заметку')}
     finally{setSaving(false);askRemove(null)}
   }
-  const byPage=useMemo(()=>indexBy(marks.map(m=>({...m,rects:lineRects(m.rects,doc?.ratio)})),'page'),[marks,doc]);
-  const recordMarks=all?(index?.marks||[]):marks;
+  const visibleMarks=useMemo(()=>collapseMarks(marks.filter(m=>!erased.has(m.id)),doc?.ratio),[marks,erased,doc]);
+  const activeMark=saved||matchingMark(visibleMarks,selection,doc?.ratio);
+  const byPage=useMemo(()=>indexBy(visibleMarks.map(m=>({...m,rects:lineRects(m.rects,doc?.ratio)})),'page'),[visibleMarks,doc]);
+  const recordMarks=useMemo(()=>all?collapseMarks((index?.marks||[]).filter(m=>!erased.has(m.id)),doc?.ratio):visibleMarks,[all,index,visibleMarks,erased,doc]);
   const recordNotes=all?(index?.notes||[]):notes;
-  const byId=useMemo(()=>new Map(recordMarks.map(m=>[m.id,m])),[recordMarks]);
+  const byId=useMemo(()=>new Map(recordMarks.flatMap(m=>m.layerIds.map(k=>[k,m]))),[recordMarks]);
   const records=useMemo(()=>[
     ...recordMarks.map(m=>({...m,text:cleanQuote(m.text),table:'highlights'})),
-    ...recordNotes.map(n=>({...n,table:'page_notes',text:cleanQuote(byId.get(n.highlight_id)?.text)}))
+    ...recordNotes.map(n=>({...n,table:'page_notes',parent:byId.get(n.highlight_id)?.id,text:cleanQuote(byId.get(n.highlight_id)?.text)}))
   ].sort((a,b)=>a.page-b.page),[recordMarks,recordNotes,byId]);
-  const items=records.filter(n=>all?matches(q,n.text,n.title,n.body):n.page===cur);
+  const items=useMemo(()=>{
+    const visible=records.filter(n=>all?matches(q,n.text,n.title,n.body):n.page===cur);
+    const parents=new Map(visible.filter(n=>n.table==='highlights').map(n=>[n.id,[]]));
+    const separate=visible.filter(n=>{
+      const group=n.table==='page_notes'&&parents.get(n.parent);
+      if(!group)return true;
+      group.push({...n,attached:true});
+      return false;
+    });
+    return separate.flatMap(n=>n.table==='highlights'?[n,...parents.get(n.id)]:[n]);
+  },[records,all,q,cur]);
   const start=painted?Math.max(1,cur-1):cur, end=!painted?cur:Math.min(total,cur+Math.min(5,Math.ceil((box.current?.clientHeight||1000)/step)));
   return <div className={'viewer'+(panel?' expanded':'')}>
     <ReaderHeader book={book} more>
@@ -382,24 +473,25 @@ function Reader({id,uid,retry}) {
     </div>}
     {error?<ReaderRetry message={error} onRetry={()=>{clearPdf();retry()}}/>:!doc?preview?null:<Opening status={status}/>:<>
       <div className="workspace">
-        <div className="canvasBox" ref={box} onScroll={scroll} onPointerDown={startDrag} onClick={tap} tabIndex={0} aria-label="Страницы PDF">
+        <div className="canvasBox" inert={panel?'':undefined} ref={box} onScroll={scroll} onPointerDown={startDrag} onClick={tap} tabIndex={0} aria-label="Страницы PDF">
           {!!w&&<div style={{width:w,margin:'0 auto'}}>
             <div style={{height:(start-1)*step}}/>
             {Array.from({length:end-start+1},(_,i)=><Page key={start+i} {...doc} n={start+i} width={w} height={h} onPaint={onPaint} marks={byPage.get(start+i)} draft={selection?.page===start+i?selection.rects:null} handles={selection?.page===start+i?selection.handles:null} active={saved?.id}/>)}
             <div style={{height:(total-end)*step}}/>
           </div>}
         </div>
-        <aside className="panel">
-          <div className="row spread noteTitle"><h2>Заметки</h2><button className="icon panelBtn" onClick={()=>toggle(false)} title="Закрыть"><Icon name="close"/></button></div>
+        {panel&&<button className="panelShade" aria-label="Вернуться к книге" onClick={()=>toggle(false)}/>}
+        <aside className="panel" aria-label="Заметки к книге">
+          <div className="row spread noteTitle"><h2>Заметки</h2><button className="icon writeNote" aria-label="Новая заметка" title="Новая заметка" onClick={()=>{clearSelection();open({page:cur})}}><Icon name="plus" size={19}/></button><button className="icon panelBtn" onClick={()=>toggle(false)} title="Закрыть"><Icon name="close"/></button></div>
           <div className="row segments"><button aria-pressed={!all} onClick={()=>showAll(false)}>Стр. {cur}</button><button aria-pressed={all} onClick={()=>showAll(true)}>Вся книга</button></div>
           {all&&<div className="entry noteSearch"><Icon name="search" size={17}/><input aria-label="Поиск по заметкам" type="search" value={q} placeholder="Поиск по заметкам" onChange={e=>search(e.target.value)}/></div>}
-          <button className="writeNote" onClick={()=>open({page:cur})}><Icon name="plus"/>Новая заметка</button>
+
           {warning&&<Failure message={warning} retry={retry}/>}
-          {all&&!index&&!warning?<p role="status">Загружаем заметки…</p>:!items.length&&<div className="blankNotes"><Icon name="quote" size={27}/><p>{all&&q?'Совпадений нет.':'Выделите фразу в книге или добавьте заметку к странице.'}</p></div>}
+          {all&&!index&&!warning?<p role="status">Загружаем заметки…</p>:!items.length&&<div className="blankNotes"><Icon name="quote" size={27}/><p>{all&&q?'Совпадений нет.':'Выделите фразу или нажмите «+», чтобы записать мысль.'}</p></div>}
           {items.map(n=><NoteCard key={n.table+n.id} n={n} go={go} open={open} remove={remove} color={safeColor(n.color||byId.get(n.highlight_id)?.color||'#7bb39e')}/>)}
         </aside>
       </div>
-      <footer className="row pager">
+      <footer className="row pager" inert={panel?'':undefined}>
         <button className="icon" disabled={cur<=1} onClick={()=>go(cur-1)} title="Назад"><Icon name="left"/></button>
         <form className="row" onSubmit={e=>{e.preventDefault();go(field)}}><input aria-label="Страница" value={field} inputMode="numeric" onFocus={e=>e.target.select()} onChange={e=>setField(e.target.value.replace(/\D/g,''))} onBlur={()=>{if(+field!==cur)go(field||cur)}}/> / {total}</form>
         <button className="icon" disabled={cur===total} onClick={()=>go(cur+1)} title="Вперёд"><Icon name="right"/></button>
@@ -408,33 +500,45 @@ function Reader({id,uid,retry}) {
         <button className="icon" disabled={zoom>=3} onClick={()=>scale(zoom+.25)} title="Увеличить"><Icon name="plus"/></button></div>}
       </footer>
     </>}
-    {(saved||selection)&&!dragging&&!modal&&!pendingRemove&&!failedMark&&(!panel||width>800)&&<div className={'marker row'+(touchMode?' docked':'')} style={touchMode?undefined:placement} role="group" aria-label="Выделение текста" onPointerDown={e=>{if(e.pointerType==='mouse')e.preventDefault()}} onMouseDown={e=>e.preventDefault()}>
-      {colors.map((c,i)=><button disabled={saving} className="icon" key={c} title={['Жёлтый','Зелёный','Розовый','Синий'][i]} aria-pressed={saved?.color===c} onClick={()=>mark(c,false)} style={{"--swatch":c}}><span>{saved?.color===c&&<Icon name="check" size={15}/>}</span></button>)}
-      {touchMode&&<button className="icon" disabled={saving} title="Копировать" aria-label="Копировать" onClick={copySelection}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></svg></button>}
+    {(saved||selection)&&!dragging&&!modal&&!pendingRemove&&!failedMark&&!panel&&<div className={'marker'+(touchMode?' docked':'')} style={touchMode?undefined:placement} role="group" aria-label="Выделение текста" onPointerDown={e=>{if(e.pointerType==='mouse')e.preventDefault()}} onMouseDown={e=>e.preventDefault()}>
+      {colors.map((c,i)=>{
+        const name=['Жёлтый','Зелёный','Розовый','Синий'][i];
+        const active=activeMark?.color===c;
+        return <button disabled={saving} key={c} aria-label={name} aria-pressed={active} onClick={()=>mark(c,false)} style={{'--swatch':c}}>
+          <span className="pigment">{active&&<Icon name="check" size={14}/>}</span>
+        </button>
+      })}
+      <i aria-hidden="true"/>
+      <button aria-label="Копировать" disabled={saving||!(saved||selection).text} onClick={copySelection}><Icon name="copy" size={17}/></button>
+      <button aria-label="Заметка" disabled={saving} onClick={()=>mark(colors[0],true)}><Icon name="note" size={18}/></button>
+      {activeMark&&<button className="rubber" aria-label="Убрать выделение" disabled={saving} onClick={()=>remove({...activeMark,table:'highlights'})}><Icon name="erase" size={19}/></button>}
+      <i aria-hidden="true"/>
+      <button aria-label={saved?'Закрыть палитру':'Отменить выделение'} onClick={clearSelection}><Icon name="close" size={17}/></button>
       {copyError&&<span role="alert" className="copyError">Нет доступа к буферу обмена</span>}
-      <button disabled={saving} className="makeNote" title="Заметка" onClick={()=>mark(colors[0],true)}><Icon name="note" size={16}/><span>Заметка</span></button>
-      {saved&&<button className="icon eraseMark" disabled={saving} title="Убрать выделение" onClick={()=>remove({...saved,table:'highlights'})}><Icon name="erase"/></button>}
-      <button disabled={saving} className="icon" title={saved?'Закрыть палитру':'Отменить выделение'} onClick={clearSelection}><Icon name="close"/></button>
     </div>}
-    {failedMark&&<Modal title="Не удалось сохранить выделение" busy={saving} close={()=>setFailedMark(null)}>
+    {(notice||recent)&&!selection&&!saved&&!modal&&!pendingRemove&&!failedMark&&<div className="readerToast" role="status">
+      <span>{notice||(restoring?'Возвращаем выделение…':'Выделение снято')}</span>
+      {!notice&&!restoring&&<button onClick={undoErase}><Icon name="undo" size={16}/>Вернуть</button>}
+    </div>}
+    {failedMark&&<Modal kind="confirmSheet" icon="alert" title="Не удалось сохранить выделение" busy={saving} close={()=>setFailedMark(null)}>
       <p>{failedMark.reason}</p>
       <div className="dialogActions">
         <button className="ghost" disabled={saving} onClick={()=>setFailedMark(null)}>Закрыть</button>
         <button disabled={saving} onClick={()=>mark(failedMark.color,failedMark.annotate,failedMark.source)}>{saving?'Сохранение…':'Повторить'}</button>
       </div>
     </Modal>}
-    {pendingRemove&&<Modal title={pendingRemove.table==='highlights'?'Убрать выделение?':'Удалить заметку?'} busy={saving} icon={pendingRemove.table==='highlights'?'erase':'trash'} close={()=>askRemove(null)}>
-      <p>{pendingRemove.table==='highlights'?'Цвет и карточка цитаты исчезнут. Заметки к ней останутся на странице.':'Удалённую заметку нельзя будет восстановить.'}</p>
+    {pendingRemove&&<Modal title="Удалить заметку?" kind="confirmSheet" busy={saving} icon="trash" close={()=>askRemove(null)}>
+      <p>Заметка на странице {pendingRemove.page} будет удалена без возможности восстановления.</p>
       <div className="dialogActions"><button className="ghost" disabled={saving} onClick={()=>askRemove(null)}>Отмена</button>
-        <button disabled={saving} onClick={confirmRemove}>{pendingRemove.table==='highlights'?'Убрать выделение':'Удалить'}</button>
+        <button className="dangerAction" disabled={saving} onClick={confirmRemove}>{saving?'Удаляем…':'Удалить'}</button>
       </div>
     </Modal>}
     {modal?.bm&&<Bookmark book={book} page={modal.bm} close={close}/>}
-    {modal?.hl&&<Editor title="Выделение" close={close} fields={[[ 'title','Заголовок',modal.hl.title]]} save={async v=>{
+    {modal?.hl&&<Editor title="Заголовок цитаты" quote={modal.hl.text} close={close} fields={[[ 'title','Заголовок',modal.hl.title]]} save={async v=>{
       const m=await result(db.from('highlights').update(v).eq('id',modal.hl.id).select().single());
       changed(x=>x+1);setMarks(old=>old.map(x=>m.id===x.id?m:x));
     }}/>}
-    {modal?.page&&<Editor title={'Заметка · стр. '+modal.page} close={close} fields={[[ 'title','Заголовок',modal.n?.title],['body','Текст',modal.n?.body]]} save={async v=>{
+    {modal?.page&&<Editor title={modal.n?'Изменить заметку':'Новая заметка'} subtitle={'Страница '+modal.page} quote={modal.quote} close={close} fields={[[ 'title','Заголовок',modal.n?.title],['body','Текст',modal.n?.body]]} save={async v=>{
       const n=modal.n;
       const data=await writePageNote(fields=>(n
         ?db.from('page_notes').update(fields).eq('id',n.id).eq('user_id',uid).eq('book_id',id)
