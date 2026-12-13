@@ -1,3 +1,20 @@
+// UI-only state (touch grips, selection orientation, etc.) is never a database column.
+export function highlightRow(bookId,{page,rects,text},color) {
+  return {book_id:Number(bookId),page,rects,text,color};
+}
+export function missingTitle(err){
+  return ['PGRST204','42703'].includes(err?.code)&&/\btitle\b/i.test(err.message||'');
+}
+// Older installations of supabase/pdf.sql have only "body". Retry only if
+// PostgREST rejected the column before the write, never on a network timeout.
+export async function writePageNote(write,{title='',body=''}){
+  try{return await result(write({title,body}))}
+  catch(error){
+    if(!missingTitle(error))throw error;
+    return result(write({body:[title,body].filter(Boolean).join('\n\n')}));
+  }
+}
+
 export const clean = s => (s || '').replace(/_/g, ' ').trim();
 export const normalize = s => clean(s).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g,' ');
 export const matches = (q, ...fields) => normalize(q).split(' ').every(w => normalize(fields.join(' ')).includes(w));
