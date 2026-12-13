@@ -1,7 +1,60 @@
+// The PDF is shared. Book ids are user-specific so that positions and
+// annotations never collide with any of the six scanned volumes.
+export const editionPath='editions/rst-dc-verses-notes-a5.pdf';
+export async function openEdition(db,uid) {
+  const find=async()=>result(db.from('books').select('*').eq('owner_id',uid)
+    .eq('pdf_path',editionPath).order('id').range(0,0));
+  const [book]=await find();
+  if(book)return book;
+  try{
+    return await result(db.from('books').insert({
+      title:'Библия · электронная версия',author:'Синодальный перевод · Only Bible',
+      pdf_path:editionPath,rtl:false
+    }).select().single());
+  }catch(error){
+    const [existing]=await find();
+    if(existing)return existing;
+    throw error;
+  }
+}
+
 // UI-only state (touch grips, selection orientation, etc.) is never a database column.
 export function highlightRow(bookId,{page,rects,text},color) {
   return {book_id:Number(bookId),page,rects,text,color};
 }
+
+// Preserve notes on older schemas where deleting a highlight cascades.
+// Only reconnect the notes detached by this action. Never claim other notes.
+export async function eraseQuote(db,uid,bookId,highlightId){
+  const own=query=>query.eq('user_id',uid).eq('book_id',bookId);
+  const links=await result(own(db.from('page_notes').update({highlight_id:null}))
+    .eq('highlight_id',highlightId).select('id'));
+  async function reconnect(id){
+    if(links.length)await result(own(db.from('page_notes').update({highlight_id:id}))
+      .in('id',links.map(n=>n.id)).is('highlight_id',null));
+  }
+  let original;
+  try{
+    original=await result(own(db.from('highlights').delete()).eq('id',highlightId).select().single());
+  }catch(error){
+    await reconnect(highlightId).catch(()=>{});
+    throw error;
+  }
+  // The full row comes from DELETE, even when the sidebar only loaded the index.
+  let restored;
+  return async()=>{
+    if(!restored){
+      const row=highlightRow(bookId,original,original.color);
+      row.user_id=uid;
+      if(original.title!=null)row.title=original.title;
+      if(original.created_at)row.created_at=original.created_at;
+      restored=await result(db.from('highlights').insert(row).select().single());
+    }
+    await reconnect(restored.id);
+    return restored;
+  };
+}
+
 export function missingTitle(err){
   return ['PGRST204','42703'].includes(err?.code)&&/\btitle\b/i.test(err.message||'');
 }
