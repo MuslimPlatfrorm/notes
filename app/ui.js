@@ -2,7 +2,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { supabase as db } from '../lib/supabase';
-import { result, rows } from './data.mjs';
+import { result, rows, missingTitle } from './data.mjs';
 
 import {clearPdf,forgetSheet} from './pdfSource.mjs';
 import {cacheBooks} from './catalog.mjs';
@@ -312,7 +312,14 @@ export function ReaderHeader({book,children,more=false}) {
 export function Failure({message='Не удалось загрузить данные.',retry}) {
   return <div className="empty" role="alert"><p>{message}</p><button className="outline" onClick={retry}>Повторить</button></div>;
 }
-export const fetchRows = (table, id, signal, uid, fields='*', range)=>rows(()=>{
+export async function fetchRows(table,id,signal,uid,fields='*',range){
+  try{return await readRows(table,id,signal,uid,fields,range)}
+  catch(error){
+    if(table!=='highlights'||!fields.split(',').includes('title')||!missingTitle(error))throw error;
+    return readRows(table,id,signal,uid,fields.split(',').filter(k=>k!=='title').join(','),range);
+  }
+}
+const readRows = (table,id,signal,uid,fields,range)=>rows(()=>{
   if(!uid||uid==='guest')throw Error('Требуется вход.');
   let query=db.from(table).select(fields,{count:'exact'}).eq('user_id',uid);
   if(id) query=query.eq('book_id',id);
