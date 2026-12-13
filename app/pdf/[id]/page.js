@@ -1,300 +1,226 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useState,useRef,useEffect,useLayoutEffect,useMemo } from 'react';
 import { useParams } from 'next/navigation';
-import Link from 'next/link';
-import { supabase } from '../../../lib/supabase';
+import { supabase as db } from '../../../lib/supabase';
+import { useUser,Auth,ReaderHeader,Bookmark,Editor,Icon,Failure,fetchRows } from '../../ui';
+import { indexBy,matches,result,remember,read,pageNumber } from '../../data.mjs';
 
-const COLORS = ['#ffe14d', '#8de07a', '#ff9fcb', '#7cc6ff'];
+const colors=['#ffe14d','#8de07a','#ff9fcb','#7cc6ff'];
+const safeColor=c=>/^#[\da-f]{6}$/i.test(c)?c:colors[0];
 
-function Page({ lib, pdf, n, width, ratio, marks }) {
-  const wrap = useRef(), canvas = useRef(), text = useRef();
-  const [shown, setShown] = useState(false);
-
-  useEffect(() => {
-    const io = new IntersectionObserver(([e]) => e.isIntersecting && setShown(true), { rootMargin: '1000px' });
-    io.observe(wrap.current);
-    return () => io.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!shown) return;
-    let dead = false;
-    let stop = () => {};
-    (async () => {
-      const page = await pdf.getPage(n);
-      const base = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: width / base.width });
-      const dpr = window.devicePixelRatio || 1;
-      const c = canvas.current;
-      c.width = vp.width * dpr; c.height = vp.height * dpr;
-      c.style.width = vp.width + 'px'; c.style.height = vp.height + 'px';
-      wrap.current.style.height = vp.height + 'px';
-      await page.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: [dpr, 0, 0, dpr, 0, 0] }).promise;
-      if (dead) return;
-      const tc = await page.getTextContent();
-      const t = text.current;
-      t.innerHTML = '';
-      t.style.setProperty('--scale-factor', vp.scale);
-      await lib.renderTextLayer({ textContentSource: tc, container: t, viewport: vp }).promise;
-      if (dead) return;
-      const end = document.createElement('div');
-      end.className = 'endOfContent';
-      t.appendChild(end);
-      t.onmousedown = () => t.classList.add('selecting');
-      stop = () => t.classList.remove('selecting');
-      document.addEventListener('mouseup', stop);
-    })().catch(() => {});
-    return () => { dead = true; document.removeEventListener('mouseup', stop); };
-  }, [shown, width]);
-
-  return (
-    <div ref={wrap} className="pg" data-page={n} style={{ width, height: width * ratio }}>
-      <canvas ref={canvas} />
-      <div className="marks">
-        {marks.flatMap((h) => h.rects.map((r, i) => (
-          <div key={`${h.id}-${i}`} style={{
-            position: 'absolute', left: r.x * 100 + '%', top: r.y * 100 + '%',
-            width: r.w * 100 + '%', height: r.h * 100 + '%', background: h.color, mixBlendMode: 'multiply',
-          }} />
-        )))}
-      </div>
-      <div ref={text} className="textLayer" />
+function Page({lib,pdf,n,width,height,marks}) {
+  const box=useRef(), [error,fail]=useState(false),[attempt,retry]=useState(0);
+  useEffect(()=>{
+    // Each render owns its DOM nodes, including when a resize cancels an older task.
+    let dead=false,render,textTask;
+    const host=box.current;
+    const canvas=document.createElement('canvas'),layer=document.createElement('div');
+    layer.className='textLayer';
+    host.replaceChildren(canvas,layer);fail(false);
+    (async()=>{
+      const page=await pdf.getPage(n);
+      if(dead)return;
+      const base=page.getViewport({scale:1});
+      const vp=page.getViewport({scale:Math.min(width/base.width,height/base.height)});
+      const dpr=Math.min(devicePixelRatio||1,2,Math.sqrt(3500000/(vp.width*vp.height)));
+      host.parentElement.style.width=vp.width+'px';host.parentElement.style.height=vp.height+'px';
+      canvas.width=Math.ceil(vp.width*dpr);canvas.height=Math.ceil(vp.height*dpr);
+      render=page.render({canvasContext:canvas.getContext('2d'),viewport:vp,transform:[dpr,0,0,dpr,0,0]});
+      await render.promise;
+      if(dead)return;
+      layer.style.setProperty('--scale-factor',vp.scale);
+      const content=await page.getTextContent();
+      if(dead)return;
+      textTask=lib.renderTextLayer({textContentSource:content,container:layer,viewport:vp});
+      await textTask.promise;
+      page.cleanup();
+    })().catch(()=>{if(!dead)fail(true)});
+    return ()=>{dead=true;render?.cancel();textTask?.cancel();canvas.width=0;host.replaceChildren()};
+  },[pdf,n,width,height,attempt,lib]);
+  return <div className="slot" style={{width,height:height+16}}>
+    <div className="page" data-page={n} style={{width,height}}>
+      <div ref={box}/>
+      {error&&<button className="renderRetry" onClick={()=>retry(x=>x+1)}>Загрузить страницу {n} ещё раз</button>}
+      {marks?.map(m=>Array.isArray(m.rects)&&m.rects.map((r,i)=><div className="highlight" key={m.id+'-'+i} style={{left:r.x*100+'%',top:r.y*100+'%',width:r.w*100+'%',height:r.h*100+'%',backgroundColor:safeColor(m.color)}}/>))}
     </div>
-  );
+  </div>;
 }
 
-export default function PdfBook() {
-  const { id } = useParams();
-  const [book, setBook] = useState(null);
-  const [lib, setLib] = useState(null);
-  const [pdf, setPdf] = useState(null);
-  const [ratio, setRatio] = useState(1.4);
-  const [width, setWidth] = useState(0);
-  const [marks, setMarks] = useState([]);
-  const [notes, setNotes] = useState([]);
-  const [cur, setCur] = useState(1);
-  const [bar, setBar] = useState(null);
-  const [tool, setTool] = useState(COLORS[0]);
-  const [tab, setTab] = useState('page');
-  const [q, setQ] = useState('');
-  const [link, setLink] = useState(null);
-  const [draft, setDraft] = useState('');
-  const [noteTitle, setNoteTitle] = useState('');
-  const [err, setErr] = useState('Загружаю…');
-  const box = useRef();
+export default function PdfBook(){
+  const {id}=useParams(),user=useUser();
+  const [attempt,retry]=useState(0), [login,setLogin]=useState(false);
+  if(!user)return <><ReaderHeader/>{user===null&&<div className="empty"><h2>Чтение PDF</h2><p>Для доступа к файлу войдите в свой аккаунт.</p>
+    <button onClick={()=>setLogin(true)}>Войти</button>{login&&<Auth close={()=>setLogin(false)}/>}</div>}</>;
+  return <Reader key={id+':'+user.id+':'+attempt} id={id} uid={user.id} retry={()=>retry(x=>x+1)}/>;
+}
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) return setErr('Войдите на главной странице.');
-        const b = await supabase.from('books').select('*').eq('id', id).single();
-        if (b.error || !b.data.pdf_path) return setErr('Книга не найдена.');
-        setBook(b.data);
-        const [h, n] = await Promise.all([
-          supabase.from('highlights').select('*').eq('book_id', id).order('created_at'),
-          supabase.from('page_notes').select('*').eq('book_id', id).order('created_at'),
-        ]);
-        setMarks(h.data || []); setNotes(n.data || []);
-        const file = await supabase.storage.from('pdfs').download(b.data.pdf_path);
-        if (file.error) throw file.error;
-        const pdfjs = await import('pdfjs-dist/build/pdf');
-        pdfjs.GlobalWorkerOptions.workerSrc =
-          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        const doc = await pdfjs.getDocument({ data: await file.data.arrayBuffer() }).promise;
-        const v = (await doc.getPage(1)).getViewport({ scale: 1 });
-        setRatio(v.height / v.width); setLib(pdfjs); setPdf(doc); setErr('');
-      } catch (e) { setErr('Ошибка: ' + e.message); }
-    })();
-  }, [id]);
-
-  useEffect(() => {
-    const fit = () => setWidth(Math.min(900, (box.current?.clientWidth || 0) - 32));
-    fit();
-    window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
-  }, [pdf]);
-
-  function onScroll() {
-    const mid = box.current.getBoundingClientRect().top + box.current.clientHeight / 3;
-    for (const el of box.current.querySelectorAll('[data-page]')) {
-      const r = el.getBoundingClientRect();
-      if (r.top <= mid && r.bottom > mid) { setCur(+el.dataset.page); break; }
+function Reader({id,uid,retry}) {
+  const [doc,load]=useState(null), [book,setBook]=useState(null), [error,fail]=useState('');
+  const [marks,setMarks]=useState([]),[notes,setNotes]=useState([]),[warning,warn]=useState('');
+  const [cur,setCur]=useState(1),[field,setField]=useState('1'), [width,fit]=useState(0), [zoom,scale]=useState(1);
+  const [panel,toggle]=useState(false),[all,showAll]=useState(false),[q,search]=useState('');
+  const [selection,select]=useState(null), [modal,open]=useState(null), [saving,setSaving]=useState(false);
+  const box=useRef(), oldStep=useRef(0), frame=useRef(0);
+  const close=()=>open(null);
+  const total=doc?.pdf.numPages||1;
+  const w=Math.round(Math.min(900,width)*zoom), h=Math.round(w*(doc?.ratio||1.4)), step=h+16;
+  useEffect(()=>{
+    const c=new AbortController(), signal=c.signal;
+    let task;
+    // Notes never block opening a page. Do not fetch the whole PDF before PDF.js can request byte ranges.
+    for(const [table,set] of [['highlights',setMarks],['page_notes',setNotes]]){
+      fetchRows(table,id,signal,uid).then(data=>{if(!signal.aborted)set(data)})
+        .catch(()=>{if(!signal.aborted)warn('Не все записи удалось загрузить.')});
     }
+    const source=async()=>{
+      const b=await result(db.from('books').select('*').eq('id',id).abortSignal(signal).single());
+      if(signal.aborted||!b.pdf_path)throw Error();
+      setBook(b);
+      const bucket=db.storage.from('pdfs');
+      const signed=await bucket.createSignedUrl(b.pdf_path,3600);
+      if(signal.aborted)throw Error();
+      if(signed.data?.signedUrl)return {url:signed.data.signedUrl,disableStream:true,disableAutoFetch:true,rangeChunkSize:262144};
+      const blob=await result(bucket.download(b.pdf_path));
+      return {data:await blob.arrayBuffer()};
+    };
+    (async()=>{
+      const [lib,src]=await Promise.all([import('pdfjs-dist/build/pdf'),source()]);
+      if(signal.aborted)return;
+      lib.GlobalWorkerOptions.workerSrc='/pdf.worker.min.js';
+      task=lib.getDocument({...src,isEvalSupported:false});
+      const pdf=await task.promise;
+      if(signal.aborted)return;
+      const last=read('progress.'+uid,[]).find(x=>String(x.id)===id);
+      const n=pageNumber(new URLSearchParams(location.search).get('page')||last?.page,pdf.numPages);
+      const base=(await pdf.getPage(n)).getViewport({scale:1});
+      if(!signal.aborted){setCur(n);setField(String(n));load({lib,pdf,ratio:base.height/base.width})}
+    })().catch(()=>{if(!signal.aborted)fail('Не удалось открыть PDF. Проверьте подключение и доступ к файлу.')});
+    return ()=>{c.abort();task?.destroy();cancelAnimationFrame(frame.current)};
+  },[id,uid]);
+  useEffect(()=>{
+    if(!doc)return;
+    const el=box.current;
+    const obs=new ResizeObserver(()=>fit(Math.max(100,el.clientWidth-(el.clientWidth<600?12:40))));
+    obs.observe(el);return ()=>obs.disconnect();
+  },[doc]);
+  useLayoutEffect(()=>{
+    if(!doc||!w)return;
+    const el=box.current;
+    const offset=oldStep.current?el.scrollTop/oldStep.current:cur-1;
+    el.scrollTop=offset*step;
+    oldStep.current=step;
+  },[step,doc,w]);
+  useEffect(()=>{
+    if(doc&&book){remember(uid,book,{page:cur});history.replaceState(history.state,'','?page='+cur)}
+    setField(String(cur));
+  },[cur,book,doc,uid]);
+  function go(number) {
+    const n=pageNumber(number,total);
+    if(box.current)box.current.scrollTop=(n-1)*step;
+    setCur(n);setField(String(n));toggle(false);select(null);
   }
-
-  function go(n) { box.current.querySelector(`[data-page="${n}"]`)?.scrollIntoView(); }
-
-  function onUp() {
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.rangeCount) return setBar(null);
-    const range = sel.getRangeAt(0);
-    const node = range.commonAncestorContainer;
-    const el = (node.nodeType === 1 ? node : node.parentElement).closest('[data-page]');
-    if (!el) return setBar(null);
-    const b = el.getBoundingClientRect();
-    const seen = new Set();
-    const rects = [];
-    for (const r of range.getClientRects()) {
-      if (r.width < 2 || r.height < 2) continue;
-      const q = { x: (r.left - b.left) / b.width, y: (r.top - b.top) / b.height, w: r.width / b.width, h: r.height / b.height };
-      const key = [q.x, q.y, q.w, q.h].map((v) => Math.round(v * 1000)).join('-');
-      if (!seen.has(key)) { seen.add(key); rects.push(q); }
-    }
-    if (!rects.length) return setBar(null);
-    const rr = range.getBoundingClientRect();
-    const b2 = { page: +el.dataset.page, rects, text: sel.toString().trim().slice(0, 500), x: rr.left + rr.width / 2, y: rr.top };
-    if (tool) addMark(tool, false, b2); else setBar(b2);
+  function scroll(){
+    select(null);cancelAnimationFrame(frame.current);
+    frame.current=requestAnimationFrame(()=>{
+      const el=box.current;
+      if(el)setCur(pageNumber(1+Math.floor((el.scrollTop+Math.min(step*.45,el.clientHeight*.35))/step),total));
+    });
   }
-
-  async function addMark(color, withNote, b = bar) {
-    window.getSelection().removeAllRanges();
-    setBar(null);
-    const { data, error } = await supabase.from('highlights')
-      .insert({ book_id: Number(id), page: b.page, rects: b.rects, text: b.text, color }).select().single();
-    if (error) return alert(error.message);
-    setMarks((m) => [...m, data]);
-    if (withNote) { setCur(b.page); setLink(data.id); }
+  function capture(){
+    const s=window.getSelection();
+    if(!s?.rangeCount||s.isCollapsed)return select(null);
+    const r=s.getRangeAt(0), el=s.anchorNode?.parentElement?.closest('[data-page]');
+    if(!el||!box.current?.contains(el)||!el.contains(s.focusNode)||!s.toString().trim())return select(null);
+    const b=el.getBoundingClientRect();
+    const rects=[...r.getClientRects()].filter(t=>t.width>1&&t.height>1).slice(0,500).map(t=>({x:(t.left-b.left)/b.width,y:(t.top-b.top)/b.height,w:t.width/b.width,h:t.height/b.height}));
+    if(rects.length)select({page:+el.dataset.page,rects,text:s.toString().trim().slice(0,1500)});
   }
-
-  async function delMark(mid) {
-    await supabase.from('highlights').delete().eq('id', mid);
-    setMarks(marks.filter((h) => h.id !== mid));
-    setNotes(notes.filter((n) => n.highlight_id !== mid));
-    if (link === mid) setLink(null);
+  useEffect(()=>{
+    let timer;
+    function change(){clearTimeout(timer);timer=setTimeout(capture,200)}
+    document.addEventListener('selectionchange',change);
+    return ()=>{clearTimeout(timer);document.removeEventListener('selectionchange',change)};
+  },[]);
+  async function mark(color,annotate){
+    if(saving||!selection)return;
+    setSaving(true);
+    try{
+      const data=await result(db.from('highlights').insert({...selection,color,book_id:+id}).select().single());
+      setMarks(old=>[data,...old]);window.getSelection()?.removeAllRanges();select(null);
+      if(annotate)open({page:data.page,hid:data.id});
+    }catch{warn('Не удалось сохранить выделение.')}finally{setSaving(false)}
   }
-
-  async function saveTitle(hid, value) {
-    const t = value.trim() || null;
-    if (t === (marks.find((h) => h.id === hid)?.title || null)) return;
-    const { error } = await supabase.from('highlights').update({ title: t }).eq('id', hid);
-    if (error) return alert(error.message);
-    setMarks(marks.map((h) => (h.id === hid ? { ...h, title: t } : h)));
+  async function remove(item){
+    const hl=item.table==='highlights';
+    if(!confirm(hl?'Удалить выделение и связанные с ним заметки?':'Удалить заметку?'))return;
+    try{
+      await result(db.from(item.table).delete().eq('id',item.id).select('id').single());
+      if(hl)setMarks(old=>old.filter(m=>m.id!==item.id));
+      setNotes(old=>old.filter(n=>hl?n.highlight_id!==item.id:n.id!==item.id));
+    }catch{warn('Не удалось удалить запись.')}
   }
-
-  async function saveNote() {
-    if (!draft.trim() && !noteTitle.trim()) return;
-    const hl = marks.find((h) => h.id === link);
-    const { data, error } = await supabase.from('page_notes')
-      .insert({ book_id: Number(id), page: hl ? hl.page : cur, highlight_id: link, title: noteTitle.trim() || null, body: draft.trim() })
-      .select().single();
-    if (error) return alert(error.message);
-    setNotes([...notes, data]); setDraft(''); setNoteTitle(''); setLink(null);
-  }
-
-  async function delNote(nid) {
-    await supabase.from('page_notes').delete().eq('id', nid);
-    setNotes(notes.filter((n) => n.id !== nid));
-  }
-
-  const pageMarks = marks.filter((h) => h.page === cur);
-  const pageNotes = notes.filter((n) => n.page === cur);
-  const quote = (hid) => marks.find((h) => h.id === hid)?.text;
-  const items = [
-    ...notes.map((n) => ({
-      key: 'n' + n.id, page: n.page, quote: n.highlight_id ? quote(n.highlight_id) : '', body: n.body, title: n.title || marks.find((h) => h.id === n.highlight_id)?.title,
-      color: marks.find((h) => h.id === n.highlight_id)?.color,
-    })),
-    ...marks.filter((h) => !notes.some((n) => n.highlight_id === h.id))
-      .map((h) => ({ key: 'h' + h.id, page: h.page, quote: h.text, title: h.title, body: '', color: h.color })),
-  ]
-    .filter((i) => !q || `${i.title || ''} ${i.body} ${i.quote}`.toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) => a.page - b.page);
-
-  return (
-    <div className="viewer">
-      <div className="reader" ref={box} onScroll={onScroll} onMouseUp={onUp} onTouchEnd={() => setTimeout(onUp, 300)}>
-        {pdf && width > 0 && Array.from({ length: pdf.numPages }, (_, i) => i + 1).map((n) => (
-          <Page key={n} lib={lib} pdf={pdf} n={n} width={width} ratio={ratio} marks={marks.filter((h) => h.page === n)} />
-        ))}
-      </div>
-
-      <aside className="side">
-        <Link href="/">← К списку</Link>
-        <h2>{book?.title}</h2>
-        {err && <p className={err.startsWith('Загр') ? 'muted' : 'err'}>{err}</p>}
-        <div className="row">
-          <span>Маркер</span>
-          {COLORS.map((c) => (
-            <button key={c} className="sw" aria-pressed={tool === c} aria-label="Выбрать маркер"
-              style={{ background: c, outline: tool === c ? '3px solid var(--accent)' : 'none', outlineOffset: 2 }}
-              onClick={() => setTool(tool === c ? null : c)} />
-          ))}
-          <button className="ghost" onClick={() => setTool(null)}>выкл</button>
+  const byPage=useMemo(()=>indexBy(marks,'page'),[marks]);
+  const byId=useMemo(()=>new Map(marks.map(m=>[m.id,m])),[marks]);
+  const records=useMemo(()=>[
+    ...marks.map(m=>({...m,table:'highlights'})),
+    ...notes.map(n=>({...n,table:'page_notes',text:byId.get(n.highlight_id)?.text}))
+  ].sort((a,b)=>a.page-b.page),[marks,notes,byId]);
+  const items=records.filter(n=>all?matches(q,n.text,n.title,n.body):n.page===cur);
+  const start=Math.max(1,cur-1), end=Math.min(total,cur+Math.min(6,Math.ceil((box.current?.clientHeight||1000)/step)+1));
+  return <div className={'viewer'+(panel?' expanded':'')}>
+    <ReaderHeader book={book}>
+      <button className="icon" title="Добавить закладку" disabled={!doc} onClick={()=>open({bm:cur})}><Icon name="bookmark"/></button>
+      <button className="icon" title="Добавить заметку" disabled={!doc} onClick={()=>open({page:cur})}><Icon name="note"/></button>
+      <button className="panelBtn" aria-expanded={panel} onClick={()=>toggle(!panel)}>Записи</button>
+    </ReaderHeader>
+    {error?<Failure message={error} retry={retry}/>:!doc?<div className="empty" role="status">Открываем PDF…</div>:<>
+      <div className="workspace">
+        <div className="canvasBox" ref={box} onScroll={scroll} onMouseUp={capture} tabIndex={0} aria-label="Страницы PDF">
+          {!!w&&<div style={{width:w,margin:'0 auto'}}>
+            <div style={{height:(start-1)*step}}/>
+            {Array.from({length:end-start+1},(_,i)=><Page key={start+i} {...doc} n={start+i} width={w} height={h} marks={byPage.get(start+i)}/>)}
+            <div style={{height:(total-end)*step}}/>
+          </div>}
         </div>
-        {pdf && (
-          <div className="row">
-            <span>Страница</span>
-            <input type="number" min="1" max={pdf.numPages} value={cur} onChange={(e) => go(+e.target.value)} style={{ width: 80 }} />
-            <span className="muted">из {pdf.numPages}</span>
-          </div>
-        )}
-
-        <div className="row">
-          <button className={tab === 'page' ? '' : 'ghost'} onClick={() => setTab('page')}>Эта страница</button>
-          <button className={tab === 'all' ? '' : 'ghost'} onClick={() => setTab('all')}>Всё в книге</button>
-        </div>
-
-        {tab === 'all' && (
-          <div>
-            <input placeholder="Поиск по заметкам" value={q} onChange={(e) => setQ(e.target.value)} />
-            {items.length === 0 && <p className="muted">{q ? 'Ничего не найдено.' : 'Пока нет заметок и выделений.'}</p>}
-            {items.map((i) => (
-              <button key={i.key} className="item" onClick={() => go(i.page)}>
-                <span className="muted">Стр. {i.page}</span>
-                {i.quote && <span className="q" style={{ borderLeft: `4px solid ${i.color}` }}>{i.quote}</span>}
-                {i.title && <span><strong>{i.title}</strong></span>}
-                {i.body && <span>{i.body}</span>}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {tab === 'page' && (<>
-        <h2>Выделения на странице</h2>
-        {pageMarks.length === 0 && <p className="muted">Выберите маркер и проведите мышью по тексту.</p>}
-        {pageMarks.map((h) => (
-          <div key={h.id} className="mark">
+        <aside className="panel">
+          <div className="row spread"><h2>Записи</h2><button className="icon panelBtn" onClick={()=>toggle(false)} title="Закрыть"><Icon name="close"/></button></div>
+          <div className="row"><button className={!all?'':'ghost'} onClick={()=>showAll(false)}>Стр. {cur}</button><button className={all?'':'ghost'} onClick={()=>showAll(true)}>Вся книга</button></div>
+          {all?<input type="search" value={q} placeholder="Поиск по записям" onChange={e=>search(e.target.value)}/>:<button className="outline" onClick={()=>open({page:cur})}><Icon name="plus"/>Новая заметка</button>}
+          {warning&&<Failure message={warning} retry={retry}/>}
+          {!items.length&&<p>{all&&q?'Совпадений нет.':'Выделите текст на странице, чтобы отметить цитату цветом или добавить к ней заметку.'}</p>}
+          {items.map(n=><article key={n.table+n.id} className="annotation" style={{borderLeftColor:safeColor(n.color||byId.get(n.highlight_id)?.color||'#7bb39e')}}>
+            <button className="jump" onClick={()=>go(n.page)}>Стр. {n.page} ↗</button>
+            {n.title&&<h3>{n.title}</h3>}{n.text&&<p dir="auto">{n.text}</p>}{n.body&&<div dir="auto">{n.body}</div>}
             <div className="row">
-              <span className="sw" style={{ background: h.color, flex: 'none' }} />
-              <input defaultValue={h.title || ''} placeholder="Заголовок выделения" maxLength={120}
-                onBlur={(e) => saveTitle(h.id, e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
-              <button className="ghost" onClick={() => setLink(h.id)}>заметка</button>
-              <button className="ghost" onClick={() => delMark(h.id)} aria-label="Удалить выделение">✕</button>
+              {n.table==='highlights'&&<button className="icon" title="К цитате" onClick={()=>open({page:n.page,hid:n.id})}><Icon name="plus"/></button>}
+              <button className="icon" title="Редактировать" onClick={()=>open(n.table==='highlights'?{hl:n}:{page:n.page,n})}><Icon name="note"/></button>
+              <button className="icon" title="Удалить" onClick={()=>remove(n)}><Icon name="trash"/></button>
             </div>
-            <p className="muted">{h.text}</p>
-          </div>
-        ))}
-
-        <h2>Заметки к странице {cur}</h2>
-        {pageNotes.map((n) => (
-          <div className="note" key={n.id}>
-            <button className="ghost" onClick={() => delNote(n.id)} aria-label="Удалить заметку">✕</button>
-            {n.title && <strong>{n.title}{'\n'}</strong>}
-            {n.highlight_id && <em>«{quote(n.highlight_id)}»{'\n'}</em>}
-            {n.body}
-          </div>
-        ))}
-        {link && (
-          <p className="muted">К выделению: «{quote(link)}»{' '}
-            <button className="ghost" onClick={() => setLink(null)}>отмена</button></p>
-        )}
-        <div className="stack">
-          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`Заметка к странице ${cur}`} />
-          <button onClick={saveNote}>Сохранить заметку</button>
-        </div>
-        </>)}
-      </aside>
-
-      {bar && (
-        <div className="bar" style={{ left: bar.x, top: bar.y - 8 }} onMouseDown={(e) => e.preventDefault()}>
-          {COLORS.map((c) => (
-            <button key={c} className="sw" style={{ background: c }} onClick={() => addMark(c, false)} aria-label="Выделить маркером" />
-          ))}
-          <button onClick={() => addMark(COLORS[0], true)}>Заметка</button>
-        </div>
-      )}
-    </div>
-  );
+          </article>)}
+        </aside>
+      </div>
+      <footer className="row pager">
+        <button className="icon" disabled={cur<=1} onClick={()=>go(cur-1)} title="Назад"><Icon name="left"/></button>
+        <form className="row" onSubmit={e=>{e.preventDefault();go(field)}}><input aria-label="Страница" value={field} inputMode="numeric" onFocus={e=>e.target.select()} onChange={e=>setField(e.target.value.replace(/\D/g,''))} onBlur={()=>{if(+field!==cur)go(field||cur)}}/> / {total}</form>
+        <button className="icon" disabled={cur===total} onClick={()=>go(cur+1)} title="Вперёд"><Icon name="right"/></button>
+        <button className="icon" disabled={zoom<=.75} onClick={()=>scale(zoom-.25)} title="Уменьшить"><Icon name="minus"/></button>
+        <button className="ghost" title="По ширине" onClick={()=>scale(1)}>{zoom*100}%</button>
+        <button className="icon" disabled={zoom>=3} onClick={()=>scale(zoom+.25)} title="Увеличить"><Icon name="plus"/></button>
+      </footer>
+    </>}
+    {selection&&<div className="marker row" onMouseDown={e=>e.preventDefault()}>
+      {colors.map((c,i)=><button disabled={saving} className="icon" key={c} title={['Жёлтый','Зелёный','Розовый','Синий'][i]} onClick={()=>mark(c,false)} style={{background:c}}/>)}
+      <button disabled={saving} onClick={()=>mark(colors[0],true)}>Заметка</button>
+    </div>}
+    {modal?.bm&&<Bookmark book={book} page={modal.bm} close={close}/>}
+    {modal?.hl&&<Editor title="Выделение" close={close} fields={[[ 'title','Заголовок',modal.hl.title]]} save={async v=>{
+      const m=await result(db.from('highlights').update(v).eq('id',modal.hl.id).select().single());
+      setMarks(old=>old.map(x=>m.id===x.id?m:x));
+    }}/>}
+    {modal?.page&&<Editor title={'Заметка · стр. '+modal.page} close={close} fields={[[ 'title','Заголовок',modal.n?.title],['body','Текст',modal.n?.body]]} save={async v=>{
+      const n=modal.n;
+      const data=await result((n?db.from('page_notes').update(v).eq('id',n.id):db.from('page_notes').insert({...v,page:modal.page,book_id:+id,highlight_id:modal.hid||null})).select().single());
+      setNotes(old=>n?old.map(x=>x.id===n.id?data:x):[data,...old]);
+    }}/>}
+  </div>;
 }
