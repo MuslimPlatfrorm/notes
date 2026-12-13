@@ -144,6 +144,10 @@ async function paged(entry,book){
     pages.clear();worker?.destroy();
   };
   const pdf={numPages:first.count,
+    info(n){
+      const sizeKb=Math.round((pages.get(n)?.bytes?.length||0)/1024);
+      return 'Страница '+n+' · '+sizeKb+' КБ'+(memory&&n===page?' · из памяти вкладки':'');
+    },
     async getPage(n){
       if(entry.closed)throw Error('closed');
       const old=pages.get(n);
@@ -247,8 +251,12 @@ function matches(uid,book){
 }
 export function warmBook(uid,book,explicit=false){
   if(!uid||uid==='guest'||typeof book?.pdf_path!=='string'||(!explicit&&savingData()))return;
-  if(matches(uid,book)||active?.notify)return;
+  if(matches(uid,book)||active?.notify){
+    if(explicit&&matches(uid,book))active.started=performance.now();
+    return;
+  }
   const entry=create(uid,book,explicit);
+  if(explicit)entry.started=performance.now();
   expire(entry);
   entry.ready.then(({pdf})=>{
     if(entry.used||entry.closed)return;
@@ -272,5 +280,7 @@ export async function connectPdf(uid,id,signal,showBook,notify,onFailure){
     entry.notify=entry.onFailure=null;
     if(!entry.closed)expire(entry);
   },{once:true});
-  return entry.ready;
+  const doc=await entry.ready;
+  const started=entry.started;entry.started=null;
+  return {...doc,started};
 }
