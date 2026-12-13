@@ -264,4 +264,29 @@ dialog::backdrop{background:#071d1bb0;backdrop-filter:blur(6px)}
   .entry input::placeholder{font-size:13px}
   .options{gap:5px}
 }
+.profileSheet{width:min(440px,calc(100vw - 24px))}
+.profileSheet .sheet{gap:18px}
+.profileSheet .dialogIcon{display:none}
+.profileSheet .dialogHead{min-height:36px}
+.identity{position:relative;display:flex;align-items:center;gap:14px;min-height:102px;padding:17px;border-radius:17px;background:linear-gradient(112deg,#123f36,#1e6453);color:#fff;isolation:isolate;overflow:hidden}
+.identity:before{content:'';position:absolute;inset:0;z-index:-1;background:repeating-radial-gradient(circle at 103% 146%,transparent 0 11px,#f6d69226 12px 13px)}
+.identity>div:nth-child(2){min-width:0;flex:1}
+.monogram{font:600 23px/1 var(--serif);width:54px;height:54px;flex:none;display:grid;place-items:center;border:1px solid #fff4d8;background:#ffedc5;color:#164b3c;border-radius:50%}
+.identity h3{line-height:1.28;font-size:18px;font-weight:600}
+.identity p{color:#e4f2eb;font-size:13px;margin-top:5px}
+.identity .icon{background:#ffffff17;color:#fff}
+.identity .icon:hover{background:#ffffff36}
+.settings{border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.settings .setting,.themeSetting{padding:14px 16px;display:flex;gap:12px;align-items:center;width:100%;font-size:15px;font-weight:500;min-height:56px}
+.settings .setting{color:var(--ink);background:none;justify-content:flex-start;border-radius:0}
+.settings .setting:hover{background:var(--soft)}
+.settings .setting svg:last-child{margin-left:auto;color:var(--sub)}
+.settings svg{color:var(--green)}
+.themeSetting{flex-direction:column;border-top:1px solid var(--line);align-items:stretch}
+.themeSetting .row{gap:12px}
+.signout{color:var(--red);background:transparent}
+.signout:hover{background:var(--danger-bg)}
+.savedMsg{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--green)}
+@media(max-width:420px){.identity{padding:13px;gap:9px}.monogram{width:42px;height:42px;font-size:18px}.identity p{font-size:12px}.identity .icon{min-width:34px;min-height:34px}}
+@media(prefers-reduced-motion:no-preference){.parts .part,.profileSheet form,.identity,.caption{animation:appear .2s ease-out}@keyframes appear{from{opacity:.5;transform:translateY(3px)}}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
