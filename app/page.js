@@ -48,6 +48,19 @@ async function makeCover(file) {
 
 const coverUrl = (path) => supabase.storage.from('covers').getPublicUrl(path).data.publicUrl;
 
+function groupBooks(list) {
+  const map = new Map();
+  const out = [];
+  for (const b of list) {
+    if (!b.series) { out.push({ type: 'book', book: b }); continue; }
+    let g = map.get(b.series);
+    if (!g) { g = { type: 'series', name: b.series, parts: [] }; map.set(b.series, g); out.push(g); }
+    g.parts.push(b);
+  }
+  out.forEach((g) => g.type === 'series' && g.parts.sort((a, b) => (a.part ?? 0) - (b.part ?? 0)));
+  return out;
+}
+
 export default function Home() {
   const [session, setSession] = useState(null);
   const [books, setBooks] = useState([]);
@@ -61,6 +74,64 @@ export default function Home() {
   const [msg, setMsg] = useState('');
   const [pdfFile, setPdfFile] = useState(null);
   const [info, setInfo] = useState('');
+  const [bms, setBms] = useState([]);
+  const [openSeries, setOpenSeries] = useState(null);
+  const [q, setQ] = useState('');
+  const [bmOpen, setBmOpen] = useState(false);
+  const [bmBook, setBmBook] = useState('');
+  const [bmPage, setBmPage] = useState('');
+  const [bmLabel, setBmLabel] = useState('');
+  const [bmGroup, setBmGroup] = useState('');
+  const [notes, setNotes] = useState([]);
+
+  async function loadNotes() {
+  if (!session) return setNotes([]);
+  const { data } = await supabase
+    .from('highlights')
+    .select('id, book_id, page, text, title, color, created_at')
+    .order('created_at', { ascending: false });
+  setNotes(data || []);
+  }
+useEffect(() => { loadNotes(); }, [session]);
+  async function addBm(e) {
+  e.preventDefault();
+  if (!bmBook) return setMsg('Выберите книгу для закладки.');
+  const { error } = await supabase.from('bookmarks').insert({
+    book_id: Number(bmBook),
+    page: bmPage ? Number(bmPage) : null,
+    label: bmLabel.trim() || null,
+    group_name: bmGroup.trim() || null,
+  });
+  if (error) return setMsg(error.message);
+  setMsg('');
+  setBmPage(''); setBmLabel('');
+  setBmOpen(false);
+  loadBms();
+}
+  async function loadBms() {
+    if (!session) return setBms([]);
+    const { data } = await supabase.from('bookmarks').select('*').order('created_at', { ascending: false });
+  setBms(data || []);
+}
+useEffect(() => { loadBms(); }, [session]);
+
+async function removeBm(id) {
+  await supabase.from('bookmarks').delete().eq('id', id);
+  loadBms();
+}
+
+async function moveBm(m) {
+  const g = prompt('Группа (пусто = без группы):', m.group_name || '');
+  if (g === null) return;
+  await supabase.from('bookmarks').update({ group_name: g.trim() || null }).eq('id', m.id);
+  loadBms();
+}
+
+const bmHref = (m) => {
+  const b = books.find((x) => x.id === m.book_id);
+  if (b?.pdf_path) return `/pdf/${m.book_id}?page=${m.page || 1}`;
+  return `/book/${m.book_id}${m.passage_id ? `#p-${m.passage_id}` : ''}`;
+};
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -128,6 +199,7 @@ export default function Home() {
     } else {
       setTitle(''); setAuthor(''); setPdfFile(null); setInfo(''); loadBooks();
     }
+    
     setBusy(false);
     return;
   }
@@ -167,7 +239,7 @@ export default function Home() {
   loadBooks();
 }
 
-  return (
+    return (
     <main>
       <h1>Мои заметки к книгам</h1>
 
@@ -189,35 +261,133 @@ export default function Home() {
       )}
       {msg && <p className="err">{msg}</p>}
 
+      {/* ---------- Закладки ---------- */}
+      {session && notes.length > 0 && (() => {
+  const bookById = Object.fromEntries(books.map((b) => [b.id, b]));
+  const byGroup = {};
+  for (const n of notes) {
+    const b = bookById[n.book_id];
+    if (!b) continue;
+    const key = b.series || b.title.replace(/_/g, ' ');
+    (byGroup[key] ||= []).push({ ...n, book: b });
+  }
+  return (
+    <section className="bms">
+      <h2>Мои заметки <span className="count">{notes.length}</span></h2>
+      {Object.entries(byGroup).map(([name, list]) => (
+        <details key={name}>
+          <summary>{name} <span className="count">{list.length}</span></summary>
+          {[...list]
+            .sort((a, b) =>
+              (a.book.part ?? 0) - (b.book.part ?? 0) || (a.page ?? 0) - (b.page ?? 0))
+            .map((n) => (
+              <div className="bm" key={n.id}>
+                <Link href={`/pdf/${n.book.id}?page=${n.page || 1}`}>
+                  <b>{n.title || (n.text || '').slice(0, 80) || 'Без названия'}</b>
+                  <span className="muted">
+                    {n.book.title.replace(/_/g, ' ')} · стр. {n.page}
+                  </span>
+                  {n.title && n.text && (
+                    <span className="muted">«{n.text.slice(0, 100)}{n.text.length > 100 ? '…' : ''}»</span>
+                  )}
+                </Link>
+              </div>
+            ))}
+        </details>
+      ))}
+    </section>
+  );
+})()}
+
+      {/* ---------- Книги ---------- */}
       <h2>Книги <span className="count">{books.length}</span></h2>
 
-    {books.length === 0 && (
-      <div className="empty">
-    <div className="empty-icon">📚</div>
-    <p>Пока нет книг. Добавьте первую ниже.</p>
-  </div>
-)}
-
-<div className="books">
-  {books.map((b) => (
-    <article className="card" key={b.id}>
-      <Link href={b.pdf_path ? `/pdf/${b.id}` : `/book/${b.id}`} className="card-link">
-        <div className="cover" style={{ '--h': coverHue(b.title) }}>
-          <span className="cover-letter">{b.title.trim().charAt(0).toUpperCase()}</span>
-          <span className="tag">{b.pdf_path ? 'PDF' : 'Текст'}</span>
-          {b.owner_id && <span className="tag mine">Ваша</span>}
+      {books.length === 0 && (
+        <div className="empty">
+          <div className="empty-icon">📚</div>
+          <p>Пока нет книг. Добавьте первую ниже.</p>
         </div>
-        <div className="card-body">
-          <h3>{b.title}</h3>
-          <p>{b.author || 'Автор не указан'}</p>
-        </div>
-      </Link>
-      {session && b.owner_id === session.user.id && (
-        <button className="del" title="Удалить" onClick={() => removeBook(b)}>×</button>
       )}
-    </article>
-  ))}
-</div>
+
+      {books.length > 0 && (
+        <input className="search" placeholder="Поиск по книгам…" value={q} onChange={(e) => setQ(e.target.value)} />
+      )}
+
+      {(() => {
+        const s = q.trim().toLowerCase();
+        const list = s
+          ? books.filter((b) => [b.title, b.author, b.series].some((x) => (x || '').toLowerCase().includes(s)))
+          : books;
+        const groups = groupBooks(list);
+        const openG = groups.find((g) => g.type === 'series' && g.name === openSeries);
+
+        return (
+          <>
+            <div className="books">
+              {groups.map((g) => {
+                if (g.type === 'series') {
+                  const first = g.parts[0];
+                  return (
+                    <article className={'card' + (openSeries === g.name ? ' open' : '')} key={'s-' + g.name}>
+                      <button className="card-link as-btn" onClick={() => setOpenSeries(openSeries === g.name ? null : g.name)}>
+                        <div className="cover" style={{ '--h': coverHue(g.name) }}>
+                          {first.cover_path
+                            ? <img src={coverUrl(first.cover_path)} alt="" loading="lazy" />
+                            : <span className="cover-letter">{g.name.trim().charAt(0).toUpperCase()}</span>}
+                          <span className="tag">{g.parts.length} ч.</span>
+                        </div>
+                        <div className="card-body">
+                          <h3>{g.name} </h3>
+                          <p>{first.author || 'Несколько частей'}</p>
+                        </div>
+                      </button>
+                    </article>
+                  );
+                }
+                const b = g.book;
+                return (
+                  <article className="card" key={b.id}>
+                    <Link href={b.pdf_path ? `/pdf/${b.id}` : `/book/${b.id}`} className="card-link">
+                      <div className="cover" style={{ '--h': coverHue(b.title) }}>
+                        {b.cover_path
+                          ? <img src={coverUrl(b.cover_path)} alt="" loading="lazy" />
+                          : <span className="cover-letter">{b.title.trim().charAt(0).toUpperCase()}</span>}
+                        <span className="tag">{b.pdf_path ? 'PDF' : 'Текст'}</span>
+                        {b.owner_id && <span className="tag mine">Ваша</span>}
+                      </div>
+                      <div className="card-body">
+                        <h3>{b.title.replace(/_/g, ' ')}</h3>
+                        <p>{b.author || 'Автор не указан'}</p>
+                      </div>
+                    </Link>
+                    {session && b.owner_id === session.user.id && (
+                      <button className="del" title="Удалить" onClick={() => removeBook(b)}>×</button>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+
+            {openG && (
+              <div className="parts">
+                <div className="parts-head">
+                  <h3>{openG.name}</h3>
+                  <button className="ghost" onClick={() => setOpenSeries(null)}>Свернуть</button>
+                </div>
+                <div className="parts-list">
+                  {openG.parts.map((p, i) => (
+                    <Link key={p.id} className="part" href={p.pdf_path ? `/pdf/${p.id}` : `/book/${p.id}`}>
+                      {p.title.replace(/_/g, ' \u00B7 ')}{p.author ? ` — ${p.author}\n` : ''}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
+
+      {/* ---------- Добавление книги ---------- */}
       {session && (
         <form onSubmit={addBook} className="stack">
           <h2>Добавить книгу</h2>
@@ -227,10 +397,13 @@ export default function Home() {
           </p>
           <input required placeholder="Название" value={title} onChange={(e) => setTitle(e.target.value)} />
           <input placeholder="Автор (необязательно)" value={author} onChange={(e) => setAuthor(e.target.value)} />
-          <label className="row"><input type="checkbox" style={{ width: 'auto' }} checked={rtl} onChange={(e) => setRtl(e.target.checked)} />
-            Текст справа налево (арабский, иврит)</label>
+          <label className="row">
+            <input type="checkbox" style={{ width: 'auto' }} checked={rtl} onChange={(e) => setRtl(e.target.checked)} />
+            Текст справа налево (арабский, иврит)
+          </label>
           <input type="file" accept=".txt,.pdf,text/plain,application/pdf" onChange={onFile} />
-          <textarea placeholder="…или вставьте текст сюда" value={text} onChange={(e) => { setText(e.target.value); setPdfFile(null); }} style={{ minHeight: 160 }} />
+          <textarea placeholder="…или вставьте текст сюда" value={text}
+            onChange={(e) => { setText(e.target.value); setPdfFile(null); }} style={{ minHeight: 160 }} />
           <button disabled={busy || (!text && !pdfFile) || !title}>{busy ? 'Добавляю…' : 'Добавить книгу'}</button>
         </form>
       )}
