@@ -8,6 +8,8 @@ const csp = [
   "connect-src 'self' blob: data: " + origin, "img-src 'self' data: blob: " + origin
 ].join('; ');
 const config = {
+  // A small VPS can build with a single worker and run the standalone bundle.
+  ...(process.env.NOTES_STANDALONE==='1'?{output:'standalone',experimental:{cpus:1}}:{}),
   async rewrites(){
     return {fallback:[{source:'/editions/'+edition,destination:upstream}]};
   },
