@@ -1,413 +1,192 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { supabase } from '../lib/supabase';
+import { supabase as db } from '../lib/supabase';
+import { Auth, Brand, Editor, Failure, Icon, Modal, Theme, useUser, fetchRows } from './ui';
+import { clean, groupBooks, href, matches, read, result, rows, write } from './data.mjs';
+import Landscape from './Landscape';
+import ImportBook from './ImportBook';
 
-const DOMAIN = 'users.notes-site.app';
-const toEmail = (nick) => `${nick.trim().toLowerCase()}@${DOMAIN}`;
-const validNick = (nick) => /^[a-zA-Z0-9_]{3,20}$/.test(nick.trim());
-
-// "# Название главы" начинает новую главу, каждая непустая строка — один стих/абзац
-function parse(text) {
-  const sections = [];
-  let cur = null;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (line.startsWith('# ')) {
-      cur = { title: line.slice(2).trim(), passages: [] };
-      sections.push(cur);
-      continue;
-    }
-    if (!cur) { cur = { title: 'Текст', passages: [] }; sections.push(cur); }
-    cur.passages.push(line);
-  }
-  return sections.filter((s) => s.passages.length);
-}
-const coverHue = (s) => {
-  let h = 0;
-  for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return h;
-};
-
-async function makeCover(file) {
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc =
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-  const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-  const page = await doc.getPage(1);
-  const base = page.getViewport({ scale: 1 });
-  const viewport = page.getViewport({ scale: 400 / base.width });
-  const canvas = document.createElement('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-  doc.destroy();
-  return new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.8));
-}
-
-const coverUrl = (path) => supabase.storage.from('covers').getPublicUrl(path).data.publicUrl;
-
-function groupBooks(list) {
-  const map = new Map();
-  const out = [];
-  for (const b of list) {
-    if (!b.series) { out.push({ type: 'book', book: b }); continue; }
-    let g = map.get(b.series);
-    if (!g) { g = { type: 'series', name: b.series, parts: [] }; map.set(b.series, g); out.push(g); }
-    g.parts.push(b);
-  }
-  out.forEach((g) => g.type === 'series' && g.parts.sort((a, b) => (a.part ?? 0) - (b.part ?? 0)));
-  return out;
-}
+const tabs = {books:'Библиотека',note:'Заметки',bookmark:'Закладки'};
+const filters = ['Все книги','Избранное','Мои книги'];
+const sortNames = ['По названию','Сначала новые','По автору'];
+const cache = new Map();
 
 export default function Home() {
-  const [session, setSession] = useState(null);
-  const [books, setBooks] = useState([]);
-  const [nick, setNick] = useState('');
-  const [password, setPassword] = useState('');
-  const [title, setTitle] = useState('');
-  const [author, setAuthor] = useState('');
-  const [rtl, setRtl] = useState(false);
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [pdfFile, setPdfFile] = useState(null);
-  const [info, setInfo] = useState('');
-  const [bms, setBms] = useState([]);
-  const [openSeries, setOpenSeries] = useState(null);
-  const [q, setQ] = useState('');
-  const [bmOpen, setBmOpen] = useState(false);
-  const [bmBook, setBmBook] = useState('');
-  const [bmPage, setBmPage] = useState('');
-  const [bmLabel, setBmLabel] = useState('');
-  const [bmGroup, setBmGroup] = useState('');
-  const [notes, setNotes] = useState([]);
-
-  async function loadNotes() {
-  if (!session) return setNotes([]);
-  const { data } = await supabase
-    .from('highlights')
-    .select('id, book_id, page, text, title, color, created_at')
-    .order('created_at', { ascending: false });
-  setNotes(data || []);
+  const user=useUser();
+  return <Library key={user?.id || 'guest'} uid={user?.id || 'guest'} user={user}/>;
+}
+function Library({user,uid}) {
+  const [books,setBooks]=useState(null), [error,setError]=useState(''), [retry,refresh]=useState(0);
+  const [tab,setTab]=useState('books'), [filter,setFilter]=useState(0), [query,search]=useState('');
+  const [modal,show]=useState(null), [list,setList]=useState(false), [sort,setSort]=useState(0);
+  const [favorites,fav]=useState([]), [progress,setProgress]=useState([]), input=useRef();
+  const close=()=>show(null);
+  function changeTab(next) {
+    setTab(next); search(''); setFilter(0);
   }
-useEffect(() => { loadNotes(); }, [session]);
-  async function addBm(e) {
-  e.preventDefault();
-  if (!bmBook) return setMsg('Выберите книгу для закладки.');
-  const { error } = await supabase.from('bookmarks').insert({
-    book_id: Number(bmBook),
-    page: bmPage ? Number(bmPage) : null,
-    label: bmLabel.trim() || null,
-    group_name: bmGroup.trim() || null,
-  });
-  if (error) return setMsg(error.message);
-  setMsg('');
-  setBmPage(''); setBmLabel('');
-  setBmOpen(false);
-  loadBms();
-}
-  async function loadBms() {
-    if (!session) return setBms([]);
-    const { data } = await supabase.from('bookmarks').select('*').order('created_at', { ascending: false });
-  setBms(data || []);
-}
-useEffect(() => { loadBms(); }, [session]);
-
-async function removeBm(id) {
-  await supabase.from('bookmarks').delete().eq('id', id);
-  loadBms();
-}
-
-async function moveBm(m) {
-  const g = prompt('Группа (пусто = без группы):', m.group_name || '');
-  if (g === null) return;
-  await supabase.from('bookmarks').update({ group_name: g.trim() || null }).eq('id', m.id);
-  loadBms();
-}
-
-const bmHref = (m) => {
-  const b = books.find((x) => x.id === m.book_id);
-  if (b?.pdf_path) return `/pdf/${m.book_id}?page=${m.page || 1}`;
-  return `/book/${m.book_id}${m.passage_id ? `#p-${m.passage_id}` : ''}`;
-};
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => { loadBooks(); }, [session]);
-
-  async function loadBooks() {
-    const { data } = await supabase.from('books').select('*').order('title');
-    setBooks(data || []);
-  }
-
-  async function auth(kind) {
-  setMsg('');
-  if (!validNick(nick)) return setMsg('Никнейм: 3–20 символов, латиница, цифры и _.');
-  if (password.length < 8) return setMsg('Пароль: минимум 8 символов.');
-  const email = toEmail(nick);
-  const { error } = kind === 'in'
-    ? await supabase.auth.signInWithPassword({ email, password })
-    : await supabase.auth.signUp({ email, password, options: { data: { nickname: nick.trim() } } });
-  if (!error) return;
-  if (error.message.includes('Invalid login')) setMsg('Неверный никнейм или пароль.');
-  else if (error.message.includes('already registered')) setMsg('Этот никнейм занят.');
-  else setMsg(error.message);
-}
-
-  async function onFile(e) {
-  const f = e.target.files?.[0];
-  if (!f) return;
-  setMsg(''); setInfo('');
-  const isPdf = /\.pdf$/i.test(f.name);
-  if (f.size > (isPdf ? 50 : 5) * 1024 * 1024) return setMsg(isPdf ? 'PDF больше 50 МБ.' : 'Файл больше 5 МБ.');
-  if (!title) setTitle(f.name.replace(/\.(txt|pdf)$/i, ''));
-  if (isPdf) { setPdfFile(f); setText(''); setInfo('PDF выбран: ' + f.name); }
-  else { setPdfFile(null); setText(await f.text()); }
-}
-
- async function addBook(e) {
-  e.preventDefault();
-
-  // ---- PDF ----
-  if (pdfFile) {
-    setBusy(true); setMsg('');
-    const path = `${session.user.id}/${crypto.randomUUID()}.pdf`;
-    const up = await supabase.storage.from('pdfs').upload(path, pdfFile, { contentType: 'application/pdf' });
-    if (up.error) { setMsg(up.error.message); setBusy(false); return; }
-
-    // обложка: если не получилась, книга всё равно добавится
-    let cover_path = null;
-    try {
-      const blob = await makeCover(pdfFile);
-      const cp = `${session.user.id}/${crypto.randomUUID()}.jpg`;
-      const cu = await supabase.storage.from('covers').upload(cp, blob, { contentType: 'image/jpeg' });
-      if (!cu.error) cover_path = cp;
-    } catch (err) { console.warn('cover failed', err); }
-
-    const ins = await supabase.from('books')
-      .insert({ title, author: author || null, pdf_path: path, cover_path }).select().single();
-    if (ins.error) {
-      await supabase.storage.from('pdfs').remove([path]);
-      if (cover_path) await supabase.storage.from('covers').remove([cover_path]);
-      setMsg(ins.error.message);
-    } else {
-      setTitle(''); setAuthor(''); setPdfFile(null); setInfo(''); loadBooks();
+  useEffect(()=>{
+    function onKey(e) {
+      if(e.key==='/'&&!document.querySelector('dialog[open]')&& !/INPUT|TEXTAREA/.test(e.target.tagName)){
+        e.preventDefault(); input.current?.focus();
+      }
     }
-    
-    setBusy(false);
-    return;
+    function sync(){changeTab(tabs[location.hash.slice(1)]?location.hash.slice(1):'books')}
+    sync(); setList(read('view',false)); fav(read('favorites.'+uid,[])); setProgress(read('progress.'+uid,[]));
+    window.addEventListener('hashchange',sync);window.addEventListener('keydown',onKey);
+    return ()=>{window.removeEventListener('hashchange',sync);window.removeEventListener('keydown',onKey)};
+  },[uid]);
+  const ready=user!==undefined;
+  useEffect(()=>{
+    if(!ready)return;
+    for(const key of cache.keys())if(key!==uid)cache.delete(key);
+    const c=new AbortController();
+    setError('');
+    if(cache.has(uid))setBooks(cache.get(uid));
+    rows(()=>db.from('books').select('*',{count:'exact'}).order('title').order('id'),c.signal)
+      .then(data=>{if(!c.signal.aborted){cache.set(uid,data);setBooks(data)}})
+      .catch(()=>{if(!c.signal.aborted)setError('Не удалось обновить библиотеку. Проверьте подключение.')});
+    return ()=>c.abort();
+  },[ready,uid,retry]);
+  const groups=useMemo(()=>groupBooks(books||[]),[books]);
+  const visible=groups.filter(g=>{
+    if(filter===1&&!favorites.includes(g.key))return false;
+    if(filter===2&&!g.first.owner_id)return false;
+    return g.parts.some(b=>matches(query,g.name,b.title,b.author));
+  }).sort((a,b)=>sort===1?b.first.id-a.first.id:sort===2?(a.first.author||'').localeCompare(b.first.author||'','ru'):a.name.localeCompare(b.name,'ru'));
+  const last=progress.find(r=>books?.some(b=>b.id===r.id));
+  const recent=last && books.find(b=>b.id===last.id);
+  function toggleFav(key){
+    const next=favorites.includes(key)?favorites.filter(x=>x!==key):[...favorites,key];
+    fav(next);write('favorites.'+uid,next);
   }
-
-  // ---- Текст ----
-  setBusy(true); setMsg('');
-  let book = null;
-  try {
-    const secs = parse(text);
-    if (!secs.length) throw new Error('Текст пустой.');
-    const r1 = await supabase.from('books').insert({ title, author: author || null, rtl }).select().single();
-    if (r1.error) throw r1.error;
-    book = r1.data;
-    const r2 = await supabase.from('sections')
-      .insert(secs.map((s, i) => ({ book_id: book.id, position: i + 1, title: s.title }))).select();
-    if (r2.error) throw r2.error;
-    const secId = Object.fromEntries(r2.data.map((s) => [s.position, s.id]));
-    const rows = secs.flatMap((s, i) =>
-      s.passages.map((t, j) => ({ book_id: book.id, section_id: secId[i + 1], position: j + 1, text: t })));
-    for (let k = 0; k < rows.length; k += 500) {
-      const r3 = await supabase.from('passages').insert(rows.slice(k, k + 500));
-      if (r3.error) throw r3.error;
-    }
-    setTitle(''); setAuthor(''); setText(''); setRtl(false);
-    loadBooks();
-  } catch (err) {
-    if (book) await supabase.from('books').delete().eq('id', book.id);
-    setMsg(err.message);
-  } finally { setBusy(false); }
-}
-
-  async function removeBook(b) {
-  if (!confirm('Удалить книгу вместе с вашими заметками?')) return;
-  if (b.pdf_path) await supabase.storage.from('pdfs').remove([b.pdf_path]);
-  if (b.cover_path) await supabase.storage.from('covers').remove([b.cover_path]);
-  await supabase.from('books').delete().eq('id', b.id);
-  loadBooks();
-}
-
-    return (
-    <main>
-      <h1>Мои заметки к книгам</h1>
-
-      {!session ? (
-        <div className="stack">
-          <p className="muted">Войдите, чтобы делать заметки. Ваши заметки видны только вам.</p>
-          <input placeholder="Никнейм" value={nick} onChange={(e) => setNick(e.target.value)} autoComplete="username" />
-          <input type="password" placeholder="Пароль" value={password} onChange={(e) => setPassword(e.target.value)} />
-          <div className="row">
-            <button onClick={() => auth('in')}>Войти</button>
-            <button className="ghost" onClick={() => auth('up')}>Создать аккаунт</button>
+  async function remove(book) {
+    if(!confirm('Удалить «'+clean(book.title)+'» вместе с заметками и закладками? Это действие нельзя отменить.'))return;
+    try{
+      await result(db.from('books').delete().eq('id',book.id).eq('owner_id',uid).select('id').single());
+      cache.delete(uid);setBooks(old=>old.filter(b=>b.id!==book.id));close();
+      for(const [bucket,path] of [['pdfs',book.pdf_path],['covers',book.cover_path]]){
+        if(path?.startsWith(uid+'/'))await result(db.storage.from(bucket).remove([path]));
+      }
+    }catch{setError('Не удалось завершить удаление книги или её файлов. Обновите список.')}
+  }
+  return <>
+    <header className="top"><div className="container bar">
+      <Brand/>
+      <nav>{Object.entries(tabs).map(([key,title])=><a href={'#'+key} key={key} aria-current={tab===key?'page':undefined}><Icon name={key}/>{title}</a>)}</nav>
+      <div className="row profile"><Theme/><button onClick={()=>show('auth')}><Icon name="user"/><span>{user?(user.user_metadata?.nickname||'Профиль'):'Войти'}</span></button></div>
+    </div></header>
+    <main className="container">
+      <section className="hero">
+        <Landscape/>
+        <div className="intro">
+          <h1>{tabs[tab]}</h1>
+          <div className="search"><Icon name="search" size={22}/>
+            <input ref={input} value={query} aria-label="Поиск" onChange={e=>search(e.target.value)}
+              placeholder={tab==='books'?'Найти книгу, автора или серию':tab==='note'?'Поиск по тексту, цитатам и книгам':'Найти закладку, группу или книгу'}/>
+            {query?<button className="icon" title="Очистить" onClick={()=>{search('');input.current.focus()}}><Icon name="close"/></button>:<kbd>/</kbd>}
           </div>
         </div>
-      ) : (
-        <div className="row">
-          <span className="muted">{session.user.user_metadata?.nickname}</span>
-          <button className="ghost" onClick={() => supabase.auth.signOut()}>Выйти</button>
+      </section>
+      {error&&<Failure message={error} retry={()=>refresh(x=>x+1)}/>}
+      {tab==='books'?<>
+        {recent&&!query&&filter===0&&<Link href={href(recent,last)} className="resume" prefetch={false}><Icon name="book"/><b>Продолжить</b><span>{clean(recent.title)} · {last.page?'Стр. '+last.page:'К последней главе'}</span><Icon name="arrow"/></Link>}
+        <div className="tools row spread">
+          <div className="row filters">{filters.map((name,i)=> <button key={i} aria-pressed={i===filter} onClick={()=>i===2&&!user?show('auth'):setFilter(i)}>
+            {i===1&&<Icon name="heart" size={17}/>}{name}{i===0&&books&&<small>{groups.length}</small>}</button>)}</div>
+          <div className="row options">
+            <label className="sort"><Icon name="sort" size={17}/><span>{sortNames[sort]}</span>
+              <select aria-label="Сортировка" value={sort} onChange={e=>setSort(+e.target.value)}>{sortNames.map((s,i)=><option value={i} key={s}>{s}</option>)}</select>
+            </label>
+            <div className="switch">{['grid','list'].map((name,i)=><button className="icon" key={name} title={i?'Список':'Сетка'} aria-pressed={list===!!i} onClick={()=>{setList(!!i);write('view',!!i)}}><Icon name={name}/></button>)}</div>
+            {user&&<button onClick={()=>show('add')}><Icon name="plus"/>Добавить книгу</button>}
+          </div>
         </div>
-      )}
-      {msg && <p className="err">{msg}</p>}
-
-      {/* ---------- Закладки ---------- */}
-      {session && notes.length > 0 && (() => {
-  const bookById = Object.fromEntries(books.map((b) => [b.id, b]));
-  const byGroup = {};
-  for (const n of notes) {
-    const b = bookById[n.book_id];
-    if (!b) continue;
-    const key = b.series || b.title.replace(/_/g, ' ');
-    (byGroup[key] ||= []).push({ ...n, book: b });
-  }
-  return (
-    <section className="bms">
-      <h2>Мои заметки <span className="count">{notes.length}</span></h2>
-      {Object.entries(byGroup).map(([name, list]) => (
-        <details key={name}>
-          <summary>{name} <span className="count">{list.length}</span></summary>
-          {[...list]
-            .sort((a, b) =>
-              (a.book.part ?? 0) - (b.book.part ?? 0) || (a.page ?? 0) - (b.page ?? 0))
-            .map((n) => (
-              <div className="bm" key={n.id}>
-                <Link href={`/pdf/${n.book.id}?page=${n.page || 1}`}>
-                  <b>{n.title || (n.text || '').slice(0, 80) || 'Без названия'}</b>
-                  <span className="muted">
-                    {n.book.title.replace(/_/g, ' ')} · стр. {n.page}
-                  </span>
-                  {n.title && n.text && (
-                    <span className="muted">«{n.text.slice(0, 100)}{n.text.length > 100 ? '…' : ''}»</span>
-                  )}
-                </Link>
-              </div>
-            ))}
-        </details>
-      ))}
-    </section>
-  );
-})()}
-
-      {/* ---------- Книги ---------- */}
-      <h2>Книги <span className="count">{books.length}</span></h2>
-
-      {books.length === 0 && (
-        <div className="empty">
-          <div className="empty-icon">📚</div>
-          <p>Пока нет книг. Добавьте первую ниже.</p>
-        </div>
-      )}
-
-      {books.length > 0 && (
-        <input className="search" placeholder="Поиск по книгам…" value={q} onChange={(e) => setQ(e.target.value)} />
-      )}
-
-      {(() => {
-        const s = q.trim().toLowerCase();
-        const list = s
-          ? books.filter((b) => [b.title, b.author, b.series].some((x) => (x || '').toLowerCase().includes(s)))
-          : books;
-        const groups = groupBooks(list);
-        const openG = groups.find((g) => g.type === 'series' && g.name === openSeries);
-
-        return (
-          <>
-            <div className="books">
-              {groups.map((g) => {
-                if (g.type === 'series') {
-                  const first = g.parts[0];
-                  return (
-                    <article className={'card' + (openSeries === g.name ? ' open' : '')} key={'s-' + g.name}>
-                      <button className="card-link as-btn" onClick={() => setOpenSeries(openSeries === g.name ? null : g.name)}>
-                        <div className="cover" style={{ '--h': coverHue(g.name) }}>
-                          {first.cover_path
-                            ? <img src={coverUrl(first.cover_path)} alt="" loading="lazy" />
-                            : <span className="cover-letter">{g.name.trim().charAt(0).toUpperCase()}</span>}
-                          <span className="tag">{g.parts.length} ч.</span>
-                        </div>
-                        <div className="card-body">
-                          <h3>{g.name} </h3>
-                          <p>{first.author || 'Несколько частей'}</p>
-                        </div>
-                      </button>
-                    </article>
-                  );
-                }
-                const b = g.book;
-                return (
-                  <article className="card" key={b.id}>
-                    <Link href={b.pdf_path ? `/pdf/${b.id}` : `/book/${b.id}`} className="card-link">
-                      <div className="cover" style={{ '--h': coverHue(b.title) }}>
-                        {b.cover_path
-                          ? <img src={coverUrl(b.cover_path)} alt="" loading="lazy" />
-                          : <span className="cover-letter">{b.title.trim().charAt(0).toUpperCase()}</span>}
-                        <span className="tag">{b.pdf_path ? 'PDF' : 'Текст'}</span>
-                        {b.owner_id && <span className="tag mine">Ваша</span>}
-                      </div>
-                      <div className="card-body">
-                        <h3>{b.title.replace(/_/g, ' ')}</h3>
-                        <p>{b.author || 'Автор не указан'}</p>
-                      </div>
-                    </Link>
-                    {session && b.owner_id === session.user.id && (
-                      <button className="del" title="Удалить" onClick={() => removeBook(b)}>×</button>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-
-            {openG && (
-              <div className="parts">
-                <div className="parts-head">
-                  <h3>{openG.name}</h3>
-                  <button className="ghost" onClick={() => setOpenSeries(null)}>Свернуть</button>
-                </div>
-                <div className="parts-list">
-                  {openG.parts.map((p, i) => (
-                    <Link key={p.id} className="part" href={p.pdf_path ? `/pdf/${p.id}` : `/book/${p.id}`}>
-                      {p.title.replace(/_/g, ' \u00B7 ')}{p.author ? ` — ${p.author}\n` : ''}
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
-        );
-      })()}
-
-      {/* ---------- Добавление книги ---------- */}
-      {session && (
-        <form onSubmit={addBook} className="stack">
-          <h2>Добавить книгу</h2>
-          <p className="muted">
-            Файл .txt, .pdf или вставленный текст. Строка «# Название» начинает новую главу, каждая
-            следующая строка становится отдельным стихом или абзацем. Добавленную книгу видите только вы.
-          </p>
-          <input required placeholder="Название" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <input placeholder="Автор (необязательно)" value={author} onChange={(e) => setAuthor(e.target.value)} />
-          <label className="row">
-            <input type="checkbox" style={{ width: 'auto' }} checked={rtl} onChange={(e) => setRtl(e.target.checked)} />
-            Текст справа налево (арабский, иврит)
-          </label>
-          <input type="file" accept=".txt,.pdf,text/plain,application/pdf" onChange={onFile} />
-          <textarea placeholder="…или вставьте текст сюда" value={text}
-            onChange={(e) => { setText(e.target.value); setPdfFile(null); }} style={{ minHeight: 160 }} />
-          <button disabled={busy || (!text && !pdfFile) || !title}>{busy ? 'Добавляю…' : 'Добавить книгу'}</button>
-        </form>
-      )}
-      {info && <p className="muted">{info}</p>}
+        {!books&&!error?<Loading/>:books&&!visible.length?<div className="empty"><Icon name={filter===1?'heart':'book'} size={34}/>
+          <h2>{query?'Ничего не найдено':filter===1?'Здесь будут избранные книги':'На полке пока пусто'}</h2>
+          <p>{query?'Попробуйте другое название или имя автора.':filter===1?'Нажмите на сердце рядом с обложкой. Избранное хранится в этом браузере.':'Добавьте PDF или текст в свою библиотеку.'}</p>
+          <button className="outline" onClick={()=>{setFilter(0);search('')}}>Все книги</button></div>:
+          <div className={list?'catalog asList':'catalog'}>
+            {visible.map((g,i)=>{
+              const series=g.parts.length>1, b=g.first, liked=favorites.includes(g.key);
+              const body=<><Cover group={g} priority={i<3}/>
+                <div className="caption"><div><h2>{g.name}</h2><p>{b.author||'Автор не указан'}</p></div><span className="go"><Icon name={series?'right':'arrow'}/></span></div></>;
+              return <article key={g.key} className="card">
+                {series?<button className="openBook" onClick={()=>show(g)}>{body}</button>:<Link href={href(b)} className="openBook" prefetch={false}>{body}</Link>}
+                <button className="icon like" aria-pressed={liked} title={liked?'Убрать из избранного':'В избранное на этом устройстве'} onClick={()=>toggleFav(g.key)}><Icon name="heart" filled={liked}/></button>
+                {!series&&user&&b.owner_id===uid&&<button className="icon remove" title="Удалить книгу" onClick={()=>remove(b)}><Icon name="trash" size={17}/></button>}
+              </article>;
+            })}
+          </div>}
+      </>:!user?<div className="empty"><Icon name={tab} size={34}/><h2>{tab==='note'?'Личные заметки':'Ваши закладки'}</h2><p>Войдите, чтобы вернуться к сохранённым фрагментам книг.</p><button onClick={()=>show('auth')}>Войти</button></div>:
+        <Collection key={tab} tab={tab} query={query} books={books} uid={uid}/>}
+      {modal==='auth'&&<Auth close={close}/>}
+      {modal==='add'&&user&&<ImportBook uid={uid} close={close} added={b=>{
+        cache.delete(uid);setBooks(old=>[b,...(old||[])]);search('');setFilter(2);refresh(x=>x+1);close();
+      }}/>}
+      {modal?.parts&&<Modal title={modal.name} close={close}><div className="stack">
+        {modal.parts.map((b,i)=><div key={b.id} className="row">
+          <Link className="part" href={href(b)} prefetch={false}><small>{b.part||i+1}</small><span>{clean(b.title)}</span><Icon name="right"/></Link>
+          {user&&b.owner_id===uid&&<button className="icon" title="Удалить часть" onClick={()=>remove(b)}><Icon name="trash"/></button>}
+        </div>)}</div></Modal>}
     </main>
-  );
+  </>;
+}
+function Cover({group:g,priority}) {
+  const [failed,fail]=useState(false);
+  const b=g.first, series=g.parts.length>1;
+  const path=!b.owner_id&&g.parts.find(p=>p.cover_path)?.cover_path;
+  const url=path&&db.storage.from('covers').getPublicUrl(path).data.publicUrl;
+  return <div className="stage">
+    <span className="tag">{series?<><Icon name="layers" size={15}/>{g.parts.length} {new Intl.PluralRules('ru').select(g.parts.length)==='few'?'части':'частей'}</>:b.pdf_path?'PDF':'Текст'}</span>
+    <div className={'volume'+(series?' series':'')}>
+      {url&&!failed?<img src={url} alt="" decoding="async" loading={priority?'eager':'lazy'} onError={()=>fail(true)}/>:<div className="cloth"><Icon name="book" size={32}/><b>{g.name.slice(0,55)}</b></div>}
+    </div>
+  </div>;
+}
+function Loading(){return <div className="catalog" role="status" aria-label="Загрузка"><i/><i/><i/></div>}
+
+function Collection({tab,query,books,uid}) {
+  const bm=tab==='bookmark';
+  const [items,set]=useState(null), [failed,fail]=useState([]), [reload,retry]=useState(0), [edit,open]=useState(null);
+  useEffect(()=>{
+    const c=new AbortController();
+    const tables=bm?['bookmarks']:['notes','page_notes','highlights'];
+    Promise.allSettled(tables.map(t=>fetchRows(t,null,c.signal,uid,t==='highlights'?'id,book_id,page,title,text,created_at':'*')))
+      .then(results=>{
+        if(c.signal.aborted)return;
+        fail(tables.filter((_,i)=>results[i].status==='rejected'));
+        set(results.flatMap((r,i)=>(r.value||[]).map(x=>({...x,table:tables[i]}))).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)));
+      });
+    return ()=>c.abort();
+  },[bm,reload,uid]);
+  const [group,select]=useState('');
+  if(!items||!books)return <Loading/>;
+  const byId=new Map(books.map(b=>[b.id,b]));
+  const groups=[...new Set(items.map(n=>n.group_name).filter(Boolean))];
+  const visible=items.filter(n=>{
+    const b=byId.get(n.book_id);
+    return b&&(!group||group===n.group_name)&&matches(query,n.label,n.group_name,n.text,n.title,n.body,b.title,b.series);
+  });
+  function exportFile(){
+    const text=visible.map(n=>[clean(byId.get(n.book_id).title),n.page?'Стр. '+n.page:'Абзац № '+n.passage_id,n.title,n.text,n.body].filter(Boolean).join('\n')).join('\n\n');
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));a.download='notes.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  }
+  return <section className="collection">
+    {failed.length>0&&<Failure message="Часть записей недоступна. Проверьте подключение и настройку таблиц." retry={()=>retry(x=>x+1)}/>}
+    <div className="row spread"><h2>{bm?'Закладки':'Заметки и выделения'} · {visible.length}</h2>
+      {!bm&&!!visible.length&&<button className="outline" onClick={exportFile}><Icon name="download"/>Скачать TXT</button>}
+      {bm&&groups.length>0&&<select aria-label="Группа" value={group} onChange={e=>select(e.target.value)}><option value="">Все группы</option>{groups.map(g=><option key={g}>{g}</option>)}</select>}
+    </div>
+    {!visible.length&&!failed.length&&<p className="empty">{query?'Совпадений нет.':'Откройте книгу и сохраните первый фрагмент.'}</p>}
+    {visible.map(n=><div className="record" key={n.table+n.id}>
+      <Link prefetch={false} href={href(byId.get(n.book_id),n)}><small>{clean(byId.get(n.book_id).title)} {n.page?' · стр. '+n.page:''} {n.group_name&&' · '+n.group_name}</small>
+        <h3>{n.title||n.label||(bm?'Закладка':'')}</h3><p dir="auto">{n.body||n.text}</p></Link>
+      {bm&&<><button className="icon" title="Изменить" onClick={()=>open(n)}><Icon name="note"/></button>
+        <button className="icon" title="Удалить" onClick={async()=>{if(confirm('Удалить закладку?')){
+          try{await result(db.from('bookmarks').delete().eq('id',n.id).select('id').single());select('');retry(x=>x+1)}catch{fail(['bookmarks'])}
+        }}}><Icon name="trash"/></button></>}
+    </div>)}
+    {edit&&<Editor title="Изменить закладку" close={()=>open(null)} fields={[[ 'label','Название',edit.label],['group_name','Группа',edit.group_name]]} save={async v=>{await result(db.from('bookmarks').update(v).eq('id',edit.id).select('id').single());select('');retry(x=>x+1)}}/>}
+  </section>;
 }
