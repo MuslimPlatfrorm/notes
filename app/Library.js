@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
 import Link from 'next/link';
 import { supabase as db } from '../lib/supabase';
 import { Auth, Brand, Editor, ConfirmAction, Failure, Icon, Modal, Theme, useUser, fetchRows } from './ui';
-import { editionPath, openEdition, clean, groupBooks, href, matches, normalize, seriesTitle, read, result, rows, write } from './data.mjs';
+import { collapseMarks, editionPath, openEdition, clean, groupBooks, href, matches, normalize, seriesTitle, read, result, rows, write } from './data.mjs';
 import {prepareEngine,warmBook} from './pdfSource.mjs';
 import {cacheBooks} from './catalog.mjs';
 import {cleanQuote} from './selection.mjs';
@@ -237,11 +237,11 @@ function Collection({tab,query,books,uid}) {
   useEffect(()=>{
     const c=new AbortController();
     const tables=bm?['bookmarks']:['notes','page_notes','highlights'];
-    Promise.allSettled(tables.map(t=>fetchRows(t,null,c.signal,uid,t==='highlights'?'id,book_id,page,title,text,created_at':'*')))
+    Promise.allSettled(tables.map(t=>fetchRows(t,null,c.signal,uid,t==='highlights'?'id,book_id,page,title,text,created_at,rects':'*')))
       .then(results=>{
         if(c.signal.aborted)return;
         fail(tables.filter((_,i)=>results[i].status==='rejected'));
-        set(results.flatMap((r,i)=>(r.value||[]).map(x=>({...x,table:tables[i]}))).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)));
+        set(results.flatMap((r,i)=>(tables[i]==='highlights'?collapseMarks(r.value||[]):r.value||[]).map(x=>({...x,table:tables[i]}))).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)));
       });
     return ()=>c.abort();
   },[bm,reload,uid]);
