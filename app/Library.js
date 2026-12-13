@@ -4,7 +4,9 @@ import Link from 'next/link';
 import { supabase as db } from '../lib/supabase';
 import { Auth, Brand, Editor, Failure, Icon, Modal, Theme, useUser, fetchRows } from './ui';
 import { clean, groupBooks, href, matches, normalize, seriesTitle, read, result, rows, write } from './data.mjs';
+import {prepareEngine,warmBook} from './pdfSource.mjs';
 import {cacheBooks} from './catalog.mjs';
+import {cleanQuote} from './selection.mjs';
 import {accountName} from './account.mjs';
 import Landscape from './Landscape';
 import ImportBook from './ImportBook';
@@ -65,6 +67,25 @@ function Library({user,uid,initial}) {
   const byBook=useMemo(()=>new Map(books?.map(b=>[b.id,b])),[books]);
   const last=progress.find(r=>byBook.has(r.id));
   const recent=last && byBook.get(last.id);
+  useEffect(()=>{
+    if(!user||tab!=='books')return;
+    const auto=recent?.pdf_path;
+    const timer=setTimeout(()=>{
+      if(document.visibilityState!=='visible')return;
+      if(auto)warmBook(uid,recent);
+      else if(modal?.parts)prepareEngine();
+    },250);
+    return ()=>clearTimeout(timer);
+  },[user,uid,tab,recent,modal]);
+  function intent(book){
+    if(!user||!book?.pdf_path)return {prefetch:false};
+    return {
+      prefetch:true,
+      onPointerEnter:prepareEngine,onFocus:prepareEngine,
+      onPointerDown:e=>{if(e.button===0&&!e.metaKey&&!e.ctrlKey)warmBook(uid,book,true)},
+      onClick:e=>{if(!e.metaKey&&!e.ctrlKey)warmBook(uid,book,true)}
+    };
+  }
   function toggleFav(key){
     const next=favorites.includes(key)?favorites.filter(x=>x!==key):[...favorites,key];
     fav(next);write('favorites.'+uid,next);
@@ -99,7 +120,7 @@ function Library({user,uid,initial}) {
       </section>
       {error&&<Failure message={error} retry={()=>refresh(x=>x+1)}/>}
       {tab==='books'?<>
-        {recent&&!query&&filter===0&&<Link href={href(recent,last)} className="resume" prefetch={false}><Icon name="book"/><b>Продолжить</b><span>{clean(recent.title)} · {last.page?'Стр. '+last.page:'К последней главе'}</span><Icon name="arrow"/></Link>}
+        {recent&&!query&&filter===0&&<Link href={href(recent,last)} className="resume" {...intent(recent)}><Icon name="book"/><b>Продолжить</b><span>{clean(recent.title)} · {last.page?'Стр. '+last.page:'К последней главе'}</span><Icon name="arrow"/></Link>}
         <div className="tools row spread">
           <div className="row filters">{filters.map((name,i)=> <button key={i} aria-pressed={i===filter} onClick={()=>i===2&&!user?show('auth'):setFilter(i)}>
             {i===1&&<Icon name="heart" size={17}/>}{name}{i===0&&books&&<small>{groups.length}</small>}</button>)}</div>
@@ -119,7 +140,7 @@ function Library({user,uid,initial}) {
               const body=<><Cover group={g} priority={i<3}/>
                 <div className="caption"><div><h2>{g.name}</h2><p>{b.author==='анонимный'?'Автор не указан':b.author||'Автор не указан'}</p></div><span className="go"><Icon name={series?'right':'arrow'}/></span></div></>;
               return <article key={g.key} className="card">
-                {series?<button className="openBook" onClick={()=>show(g)}>{body}</button>:<Link href={href(b)} className="openBook" prefetch={false}>{body}</Link>}
+                {series?<button className="openBook" onClick={()=>show(g)}>{body}</button>:<Link href={href(b)} className="openBook" {...intent(b)}>{body}</Link>}
                 <button className="icon like" aria-pressed={liked} title={liked?'Убрать из избранного':'В избранное на этом устройстве'} onClick={()=>toggleFav(g.key)}><Icon name="heart" filled={liked}/></button>
                 {!series&&user&&b.owner_id===uid&&<button className="icon remove" title="Удалить книгу" onClick={()=>remove(b)}><Icon name="trash" size={17}/></button>}
               </article>;
@@ -133,7 +154,7 @@ function Library({user,uid,initial}) {
       }}/>}
       {modal?.parts&&<Modal title={modal.name} close={close} icon="layers" subtitle="Выберите часть для чтения"><div className="stack parts">
         {modal.parts.map((b,i)=><div key={b.id} className="row">
-          <Link className="part" href={href(b)} prefetch={false}><small>{b.part||i+1}</small><span>{clean(b.title)}</span><Icon name="right"/></Link>
+          <Link className="part" href={href(b)} {...intent(b)}><small>{b.part||i+1}</small><span>{clean(b.title)}</span><Icon name="right"/></Link>
           {user&&b.owner_id===uid&&<button className="icon" title="Удалить часть" onClick={()=>remove(b)}><Icon name="trash"/></button>}
         </div>)}</div></Modal>}
     </main>
@@ -200,7 +221,7 @@ function Collection({tab,query,books,uid}) {
   const groups=[...new Set(items.map(n=>n.group_name).filter(Boolean))];
   const visible=items.filter(n=>{
     const b=byId.get(n.book_id);
-    return b&&(!group||group===n.group_name)&&matches(query,n.label,n.group_name,n.text,n.title,n.body,b.title,seriesTitle(b),b.author);
+    return b&&(!group||group===n.group_name)&&matches(query,n.label,n.group_name,cleanQuote(n.text),n.title,n.body,b.title,seriesTitle(b),b.author);
   });
   function exportFile(){
     const text=visible.map(n=>[clean(byId.get(n.book_id).title),n.page?'Стр. '+n.page:'Абзац № '+n.passage_id,n.title,n.text,n.body].filter(Boolean).join('\n')).join('\n\n');
@@ -214,8 +235,8 @@ function Collection({tab,query,books,uid}) {
     </div>
     {!visible.length&&!failed.length&&<p className="empty">{query?'Совпадений нет.':'Откройте книгу и сохраните первый фрагмент.'}</p>}
     {visible.map(n=><div className="record" key={n.table+n.id}>
-      <Link prefetch={false} href={href(byId.get(n.book_id),n)}><small>{clean(byId.get(n.book_id).title)} {n.page?' · стр. '+n.page:''} {n.group_name&&' · '+n.group_name}</small>
-        <h3>{n.title||n.label||(bm?'Закладка':'')}</h3><p dir="auto">{n.body||n.text}</p></Link>
+      <Link prefetch={false} onPointerDown={()=>warmBook(uid,byId.get(n.book_id),true)} href={href(byId.get(n.book_id),n)}><small>{clean(byId.get(n.book_id).title)} {n.page?' · стр. '+n.page:''} {n.group_name&&' · '+n.group_name}</small>
+        <h3>{n.title||n.label||(bm?'Закладка':'')}</h3><p dir="auto">{n.body||cleanQuote(n.text)}</p></Link>
       {bm&&<><button className="icon" title="Изменить" onClick={()=>open(n)}><Icon name="note"/></button>
         <button className="icon" title="Удалить" onClick={async()=>{if(confirm('Удалить закладку?')){
           try{await result(db.from('bookmarks').delete().eq('id',n.id).select('id').single());select('');retry(x=>x+1)}catch{fail(['bookmarks'])}

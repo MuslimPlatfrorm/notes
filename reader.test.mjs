@@ -1,5 +1,5 @@
 import {accountName,authenticate,authMessage,credentials} from './app/account.mjs';
-import {selectionRects} from './app/selection.mjs';
+import {cleanQuote,containsPoint,lineRects,selectionRects} from './app/selection.mjs';
 import {cacheBooks,lookupBook,publicShelf} from './app/catalog.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -62,6 +62,27 @@ test('provider errors are actionable without revealing server details',()=>{
   assert.match(authMessage({code:'email_address_not_authorized'}),/отправку/);
   assert.match(authMessage({code:'email_not_confirmed'}),/подтвердите/);
   assert.doesNotMatch(authMessage({message:'secret detail'}),/secret/);
+});
+test('OCR fragments coalesce within one column, even with irregular baselines',()=>{
+  const text=[{left:100,right:120,top:58,bottom:66},{left:132,right:202,top:58.3,bottom:66.5},
+    {left:220,right:260,top:58,bottom:67},{left:120,right:172,top:71,bottom:80}];
+  const r=selectionRects(text,{width:564,height:844,top:0,left:0});
+  assert.equal(r.length,3);
+  assert.equal(r[0].w,102/564);
+  assert.ok(containsPoint(r,125/564,61/844));
+  assert.ok(!containsPoint(r,211/564,61/844));
+  assert.equal(lineRects(r,844/564).length,3);
+});
+test('existing highlights normalize without mutating stored rectangles',()=>{
+  const input=[{x:.05,y:.3,w:.1,h:.01},{x:.16,y:.3,w:.1,h:.01}];
+  assert.equal(lineRects(input).length,1);
+  assert.equal(input[0].w,.1);
+  assert.deepEqual(lineRects([null,{h:1}]),[]);
+});
+test('quote display joins accidental OCR line breaks and split words',()=>{
+  assert.equal(cleanQuote('И\nсказал\nон:\n«По-\nсмотри\nсюда\n!»'),'И сказал он: «Посмотри сюда!»');
+  assert.equal(cleanQuote('قلم\nكتاب'),'قلم كتاب');
+  assert.equal(cleanQuote('что-то'), 'что-то');
 });
 test('PDF rectangles merge adjacent spans only, clip margins and drop duplicates',()=>{
   const page={width:200,height:100,left:5,top:10};

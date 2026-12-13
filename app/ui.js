@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { supabase as db } from '../lib/supabase';
 import { result, rows } from './data.mjs';
 
+import {clearPdf} from './pdfSource.mjs';
 import {cacheBooks} from './catalog.mjs';
 import {accountName,authenticate,authMessage,credentials,isLegacy} from './account.mjs';
 
@@ -14,6 +15,8 @@ const paths = {
   eyeOff:'M3 3l18 18M6 6Q3 8 2 12q6 9 14 6m-6-13q7-2 12 7l-3 4m-9-6a3 3 0 0 0 4 4',
   alert:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 8v5m0 3v.1',
   logout:'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
+  erase:'M3 13 13 3a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8l-5-5a2 2 0 0 1 0-3Zm5-5 8 8m-6 5h11',
+  quote:'M4 13h6V6H3v7q0 4 5 6m7-6h6V6h-7v7q0 4 5 6',
   down:'M6 9l6 6 6-6',check:'M4 12l5 5L20 6',
   books:'M4 4v16M8 4v16M12 6v14M15 4l5 15',
   note:'M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9M9 15l1-4L19 2l3 3-9 9z',
@@ -60,7 +63,7 @@ export const useUser = () => useContext(Session);
 export function SessionProvider({children}) {
   const [user,set] = useState();
   useEffect(()=>{
-    const {data} = db.auth.onAuthStateChange((event,s)=>{if(!s?.user)cacheBooks(null);set(s?.user || null)});
+    const {data} = db.auth.onAuthStateChange((event,s)=>{if(!s?.user){cacheBooks(null);clearPdf()}set(s?.user || null)});
     return ()=>data.subscription.unsubscribe();
   },[]);
   return <Session.Provider value={user}>{children}</Session.Provider>;
