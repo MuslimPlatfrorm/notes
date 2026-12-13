@@ -6,7 +6,7 @@ import { useUser,Auth,ReaderHeader,Bookmark,Editor,Modal,Theme,Icon,Failure,fetc
 import { indexBy,matches,result,remember,read,pageNumber } from '../../data.mjs';
 
 const colors=['#ffe14d','#8de07a','#ff9fcb','#7cc6ff'];
-import {connectPdf,clearPdf} from '../../pdfSource.mjs';
+import {connectPdf,clearPdf,previewFor} from '../../pdfSource.mjs';
 import {selectionRects,cleanQuote,lineRects,containsPoint,bindTouch} from '../../selection.mjs';
 const safeColor=c=>/^#[\da-f]{6}$/i.test(c)?c:colors[0];
 
@@ -100,6 +100,13 @@ export default function PdfBook(){
 }
 
 function Reader({id,uid,retry}) {
+  const [preview,setPreview]=useState(()=>previewFor(uid,id));
+  useEffect(()=>{
+    if(!preview)return;
+    const timeout=setTimeout(()=>setPreview(null),8500);
+    return ()=>clearTimeout(timeout);
+  },[preview]);
+  const previewTime=useRef(null),beginTime=useRef(performance.now());
   const [painted,onPaint]=useState(false),[revision,changed]=useState(0);
   const [doc,load]=useState(null), [book,setBook]=useState(null), [error,fail]=useState('');
   const [marks,setMarks]=useState([]),[notes,setNotes]=useState([]),[warning,warn]=useState('');
@@ -152,7 +159,7 @@ function Reader({id,uid,retry}) {
     if(!painted||!doc||!startedAt.current)return;
     const time=((performance.now()-startedAt.current)/1000).toFixed(2);
     startedAt.current=null;
-    setStats({time,label:doc.pdf.info?.(cur)||'Оригинал PDF'});
+    setStats({time,preview:previewTime.current,label:doc.pdf.info?.(cur)||'Оригинал PDF'});
   },[painted,doc,cur]);
   // Fetch nearby coordinates only after the first page is visible.
   // Request the whole searchable index without coordinates on demand.
@@ -195,7 +202,7 @@ function Reader({id,uid,retry}) {
     if(doc&&book&&painted){remember(uid,book,{page:cur});history.replaceState(history.state,'','?page='+cur)}
     setField(String(cur));
     if(!painted||!doc?.pdf.remember)return;
-    const timer=setTimeout(()=>doc.pdf.remember(cur),300);
+    const timer=setTimeout(()=>doc.pdf.remember(cur,box.current?.querySelector('[data-page="'+cur+'"] canvas.pageReady')),350);
     return ()=>clearTimeout(timer);
   },[cur,book,doc,uid,painted]);
   function go(number) {
@@ -348,10 +355,15 @@ function Reader({id,uid,retry}) {
         <button className="icon" disabled={zoom>=3} onClick={()=>scale(zoom+.25)} title="Увеличить"><Icon name="plus"/></button>
       </div></div>}
       {stats&&<details className="readStats"><summary>Загрузка книги</summary>
+        {stats.preview&&<p>Предпросмотр · {stats.preview} с</p>}
         <p>Первая отрисовка · {stats.time} с</p><p>{stats.label}</p>
       </details>}
     </Modal>}
-    {error?<Failure message={error} retry={()=>{clearPdf();retry()}}/>:!doc?<Opening status={status} slow={slow} retry={()=>{clearPdf();retry()}}/>:<>
+    {preview&&!painted&&!error&&<div className="cachedPage" aria-label="Последняя открытая страница">
+      <img alt={'Страница '+preview.page} src={preview.url} onError={()=>setPreview(null)} onLoad={()=>{previewTime.current=((performance.now()-beginTime.current)/1000).toFixed(2)}}/>
+      <div role="status">{status}{slow&&<button className="ghost" onClick={()=>{clearPdf();retry()}}>Повторить</button>}</div>
+    </div>}
+    {error?<Failure message={error} retry={()=>{clearPdf();retry()}}/>:!doc?preview?null:<Opening status={status} slow={slow} retry={()=>{clearPdf();retry()}}/>:<>
       <div className="workspace">
         <div className="canvasBox" ref={box} onScroll={scroll} onPointerDown={startDrag} onClick={tap} tabIndex={0} aria-label="Страницы PDF">
           {!!w&&<div style={{width:w,margin:'0 auto'}}>
