@@ -6,6 +6,24 @@
 .para[dir=rtl]{font-family:'Traditional Arabic','Times New Roman',serif;line-height:2.1}
 .passage .record{background:var(--warm);white-space:pre-wrap;gap:4px;padding:12px}
 .passage .record span{flex:1;overflow-wrap:anywhere}
+
+/* Keep touch actions clear of the page and of the system navigation inset. */
+.canvasBox[data-touch] .page,.canvasBox[data-touch] .textLayer,.canvasBox[data-touch] .textLayer *{
+  -webkit-touch-callout:none;-webkit-user-select:none;user-select:none
+}
+.page .grip{position:absolute;width:38px;height:40px;z-index:3;touch-action:none;transform:translate(-50%,-100%);display:flex;align-items:flex-end;justify-content:center}
+.page .grip[data-handle="1"]{transform:translate(-50%,0);align-items:flex-start}
+.grip:after{content:"";width:13px;height:13px;border-radius:50% 50% 2px 50%;background:#126853;box-shadow:0 0 0 1.5px #fff,0 2px 5px #0003;transform:translateY(-3px) rotate(45deg)}
+.grip[data-handle="1"]:after{transform:translateY(3px) rotate(225deg)}
+.marker.docked{inset:auto 0 0;transform:none;width:100%;max-width:none;gap:clamp(0px,1vw,8px);padding:7px 4px max(7px,env(safe-area-inset-bottom));border-radius:0;border-width:1px 0 0;box-shadow:0 -4px 19px #152b2210;animation:none}
+.marker.docked .icon,.marker.docked .makeNote{min-width:0;width:min(11.6vw,46px);min-height:44px;padding:0;flex-shrink:1;margin:0}
+.marker.docked .makeNote span{display:none}
+.marker.docked .makeNote{background:var(--soft);color:var(--green)}
+.marker.docked .icon:last-child{background:var(--soft);color:var(--ink)}
+.marker.docked .icon span{width:26px;height:26px}
+.copyError{position:absolute;bottom:100%;background:var(--paper);color:var(--red);font-size:13px;padding:8px 14px;border-radius:10px}
+.viewer:has(.marker.docked) .pager{visibility:hidden}
+
 .viewer{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
 .workspace{display:flex;min-height:0;flex:1;position:relative}
 .canvasBox{background:var(--soft);overflow:auto;flex:1;min-width:0;padding:8px 0;overflow-anchor:none;overscroll-behavior:contain}
@@ -50,8 +68,70 @@
 .expandQuote[aria-expanded=true] svg{transform:rotate(180deg)}
 .marker .eraseMark,.noteBar .eraseMark:is(:hover,:focus-visible){color:var(--red)}
 .eraseMark:hover{background:var(--danger-bg)}
-.pdfLoading{margin:auto;min-width:min(300px,95vw);padding-bottom:20vh;color:var(--green)}
-.pdfLoading::after{content:'';height:4px;width:210px;border-radius:8px;background:linear-gradient(90deg,var(--line),var(--green),var(--line));background-size:230% 100%;animation:shimmer 1.6s ease infinite}
+
+.viewer .readerHead{padding:9px 18px;min-height:62px;gap:14px}
+.viewer .readerHead .row{gap:6px}
+.viewer .readerHead .icon{min-width:42px;min-height:42px}
+.viewer .readerHead .moreReader{background:var(--soft);border-radius:13px}
+.readerMenu{border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.readerMenu button:not(.icon){align-items:center;justify-content:flex-start;padding:12px 15px;min-height:53px;gap:13px;background:var(--paper);color:var(--ink);border:0;border-radius:0;width:100%;font-size:15px;text-align:left}
+.readerMenu button:not(.icon):hover{background:var(--active)}
+.readerMenu button:not(.icon)+button:not(.icon){border-top:1px solid var(--line)}
+.readerMenu button svg{color:var(--green)}
+.readerMenu small{margin-left:auto}
+.zoomLine{display:flex;align-items:center;justify-content:space-between;font-weight:500;gap:8px}
+.zoomLine .row{border:1px solid var(--line);border-radius:12px;gap:1px}
+.zoomLine .ghost{padding:0 6px;min-width:60px;font-variant-numeric:tabular-nums}
+.readStats{font-size:13px;color:var(--sub)}
+.readStats summary{cursor:pointer;padding:7px 0}
+.pager .zoomButtons{display:flex;align-items:center;gap:5px;margin-left:16px}
+.viewer .pager{gap:10px;font-variant-numeric:tabular-nums}
+@media(max-width:850px){
+  .viewer .readerHead{min-height:58px;padding:7px 12px 7px 7px;gap:8px}
+  .viewer .readerHead .ghost{min-width:42px;min-height:42px;justify-content:center}
+  .viewer .readerHead strong{font-size:15px;line-height:1.35;letter-spacing:-.015em}
+  .viewer .readerHead .panelBtn{display:flex;padding:0;background:transparent;color:var(--green)}
+  .viewer .readerHead .row{gap:3px}
+  .viewer .pager .zoomButtons{display:none}
+  .viewer .pager{gap:20px;padding:6px 12px max(6px,env(safe-area-inset-bottom))}
+  .viewer .pager .icon{min-width:44px;min-height:44px}
+  .viewer .pager form{font-size:14px;color:var(--sub);gap:10px}
+  .viewer .pager input:not([type=checkbox]){width:63px;height:38px;color:var(--ink);font-size:16px;border-color:var(--line);background:var(--bg)}
+  .viewer .panel{border-radius:20px 20px 0 0;overscroll-behavior:contain}
+  .viewer.expanded .canvasBox{pointer-events:none}
+  .viewer.expanded .panel{inset:5% 0 0 auto}
+}
+@media(max-width:360px){.viewer .readerHead strong{font-size:14px}.viewer .readerHead{gap:4px}.zoomLine{font-size:14px}}
+
+/* A bound book with individual turning leaves, spine and cloth bookmark. */
+.opening{min-height:290px;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;padding:0 12px 10vh;text-align:center;background:radial-gradient(ellipse at 50% 42%,var(--warm),transparent 58%)}
+.opening p{font-size:15px;line-height:1.55;color:var(--ink);font-weight:500;max-width:320px}
+.opening .ghost{font-size:14px;min-height:40px;margin-top:12px}
+.turnScene{position:relative;display:grid;place-items:center;width:224px;height:151px;perspective:630px}
+.turnScene:before{content:'';position:absolute;bottom:15px;width:144px;height:25px;border-radius:50%;background:#13251d40;filter:blur(11px)}
+.miniBook{position:relative;width:148px;height:101px;transform-style:preserve-3d;transform:rotateX(41deg) rotateZ(-6deg)}
+.binding{position:absolute;inset:-5px -5px -6px;border-radius:6px 9px 9px 6px;background:linear-gradient(90deg,#235e4b,#174536 46%,#0b342b 50%,#245540 54%,#215d49);box-shadow:0 4px #0e3c2d,0 6px #b38b51,0 8px #0f4334}
+.ribbon{position:absolute;background:linear-gradient(90deg,#b06a20,#e5af53);width:12px;height:38px;bottom:-29px;left:109px;transform:translateZ(1px);clip-path:polygon(0 0,100% 0,100% 100%,50% 80%,0 100%)}
+.leaf{position:absolute;top:0;left:50%;width:50%;height:100%;border-radius:1px 5px 5px 1px;transform-origin:left center;background:linear-gradient(90deg,#d9caab,#fff9e8 16%,#fffdf4 77%,#f4e3bf);box-shadow:inset 0 0 0 1px #8f6c3126;transform:translateZ(4px) rotateY(-7deg)}
+.leaf:before{content:'';position:absolute;inset:23% 16% 12%;background:repeating-linear-gradient(#a3927566 0 1px,transparent 1px 8px)}
+.leaf:after{content:'';position:absolute;top:12%;left:16%;width:38%;height:3px;background:#b78543;border-radius:5px}
+.leftLeaf{transform:translateZ(4px) rotateY(-173deg)}
+.leftLeaf,.rightLeaf{box-shadow:0 2px #cdbfa3,0 4px #fff4d7,0 6px #cbb596}
+.turning{animation:leafTurn 2.45s cubic-bezier(.47,.02,.36,1) var(--delay) infinite}
+@keyframes leafTurn{
+  0%,12%{transform:translateZ(5px) rotateY(-8deg)}
+  33%{transform:translateZ(8px) rotateY(-85deg) skewY(-6deg)}
+  56%,100%{transform:translateZ(5px) rotateY(-172deg)}
+}
+.spark{position:absolute;width:15px;height:15px;top:17px;left:14px;background:#d5a155;clip-path:polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);animation:sparkle 2s ease-in-out infinite}
+.spark:nth-child(2){left:auto;right:19px;top:0;animation-delay:-.65s}
+.spark:nth-child(3){left:auto;right:0;top:60px;width:9px;height:9px;animation-delay:-1.3s}
+@keyframes sparkle{50%{transform:scale(.62) rotate(30deg);opacity:.4}}
+.page canvas:not(.pageReady){opacity:0}
+.pageReady{animation:inkIn .16s ease-out}
+@keyframes inkIn{from{opacity:.55}to{opacity:1}}
+.marker,.noteCard,.expanded .panel{animation:inkIn .16s ease-out}
+@media(max-height:500px){.turnScene{height:110px;scale:.78}.opening{padding-bottom:0;min-height:160px}}
 .panelBtn{display:none}
 .pager,.marker{background:var(--paper);justify-content:center;gap:6px;padding:8px 0 max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
 .pager input:not([type=checkbox]){width:64px;text-align:center;padding:6px}

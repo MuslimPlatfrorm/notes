@@ -18,6 +18,7 @@ function dispose(entry){
   entry.closed=true;
   clearTimeout(entry.timer);
   entry.controller.abort();
+  entry.cleanup?.();
   entry.task?.destroy()?.catch(()=>{});
   if(active===entry)active=null;
 }
@@ -88,7 +89,113 @@ async function source(url,entry){
   }};
 }
 
+// A single small sheet from the public catalog may be kept for ten minutes in
+// this tab. The key is scoped to the current account and original storage object.
+const savedKey='reader.lastSharedSheet';
+export function forgetSheet(){try{sessionStorage.removeItem(savedKey)}catch{}}
+function cachedSheet(entry,n){
+  try{
+    const c=JSON.parse(sessionStorage.getItem(savedKey));
+    if(!c||c.expires<Date.now()||c.uid!==entry.uid){forgetSheet();return}
+    if(c.id!==entry.id||c.path!==entry.path||c.page!==n||!Number.isInteger(c.count)||c.count<n)return;
+    return {count:c.count,bytes:Uint8Array.from(atob(c.data),x=>x.charCodeAt(0))};
+  }catch{forgetSheet()}
+}
+function saveSheet(entry,n,count,bytes){
+  if(bytes.length>950000||entry.closed||active!==entry)return;
+  try{
+    let raw='';
+    for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));
+    sessionStorage.setItem(savedKey,JSON.stringify({uid:entry.uid,id:entry.id,path:entry.path,
+      page:n,count,expires:Date.now()+600000,data:btoa(raw)}));
+  }catch{}
+}
+async function requestSheet(entry,n){
+  const token=(await db.auth.getSession()).data?.session;
+  if(!token?.access_token||token.user.id!==entry.uid)throw Error('session');
+  const controller=new AbortController();
+  const cancel=()=>controller.abort();
+  const timer=setTimeout(cancel,16000);
+  const signal=entry.controller.signal;
+  if(signal.aborted)cancel();
+  signal.addEventListener('abort',cancel,{once:true});
+  try{
+    const res=await fetch('/sheet?id='+entry.id+'&page='+n,{method:'POST',
+      headers:{Authorization:'Bearer '+token.access_token},cache:'no-store',redirect:'error',signal:controller.signal});
+    const count=Number(res.headers.get('x-page-count'));
+    if(!res.ok||!Number.isInteger(count)||count<n||count>50000)throw Error('page');
+    const bytes=new Uint8Array(await res.arrayBuffer());
+    if(!bytes.length)throw Error('empty');
+    return {count,bytes};
+  }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
+}
+
+async function paged(entry,book){
+  const last=read('progress.'+entry.uid,[]).find(x=>String(x.id)===entry.id);
+  const page=pageNumber((location.pathname==='/pdf/'+entry.id&&new URLSearchParams(location.search).get('page'))||last?.page,50000);
+  const memory=cachedSheet(entry,page);
+  report(entry,memory?'Восстанавливаем страницу…':'Открываем страницу '+page+'…');
+  const [lib,first]=await Promise.all([engine(),memory||requestSheet(entry,page)]);
+  if(entry.closed)throw Error('closed');
+  const pages=new Map();
+  const worker=lib.PDFWorker?new lib.PDFWorker():undefined;
+  entry.cleanup=()=>{
+    for(const slot of pages.values())slot.task?.destroy()?.catch(()=>{});
+    pages.clear();worker?.destroy();
+  };
+  const pdf={numPages:first.count,
+    info(n){
+      const sizeKb=Math.round((pages.get(n)?.bytes?.length||0)/1024);
+      return 'Страница '+n+' · '+sizeKb+' КБ'+(memory&&n===page?' · из памяти вкладки':'');
+    },
+    async getPage(n){
+      if(entry.closed)throw Error('closed');
+      const old=pages.get(n);
+      if(old){pages.delete(n);pages.set(n,old);return old.ready}
+      const slot={};
+      pages.set(n,slot);
+      slot.ready=(async()=>{
+        const data=n===page?first:await requestSheet(entry,n);
+        if(entry.closed||pages.get(n)!==slot)throw Error('closed');
+        slot.bytes=data.bytes;
+        slot.task=lib.getDocument({data:data.bytes.slice(),isEvalSupported:false,worker});
+        const document=await slot.task.promise;
+        const leaf=await document.getPage(1);
+        slot.loaded=true;
+        return leaf;
+      })().catch(err=>{
+        if(pages.get(n)===slot)pages.delete(n);
+        slot.task?.destroy()?.catch(()=>{});
+        throw err;
+      });
+      if(pages.size>10){
+        const [key,evicted]=pages.entries().next().value;
+        pages.delete(key);evicted.task?.destroy()?.catch(()=>{});
+      }
+      return slot.ready;
+    },
+    remember(n){
+      const slot=pages.get(n);
+      if(slot?.loaded)saveSheet(entry,n,first.count,slot.bytes);
+    }
+  };
+  await pdf.getPage(page);
+  return {lib,pdf};
+}
 async function open(entry,book){
+  if(book.owner_id===null&&/^[1-9]$/.test(entry.id)){
+    try{return await paged(entry,book)}
+    catch(err){
+      entry.cleanup?.();entry.cleanup=null;
+      if(entry.closed)throw err;
+      forgetSheet();
+      if(!entry.used)throw err;
+      report(entry,'Открываем оригинал…');
+    }
+  }
+  return original(entry,book);
+}
+async function original(entry,book){
   const libPromise=engine();
   const bucket=db.storage.from('pdfs');
   const signing=bucket.createSignedUrl(book.pdf_path,3600);
@@ -144,8 +251,12 @@ function matches(uid,book){
 }
 export function warmBook(uid,book,explicit=false){
   if(!uid||uid==='guest'||typeof book?.pdf_path!=='string'||(!explicit&&savingData()))return;
-  if(matches(uid,book)||active?.notify)return;
+  if(matches(uid,book)||active?.notify){
+    if(explicit&&matches(uid,book))active.started=performance.now();
+    return;
+  }
   const entry=create(uid,book,explicit);
+  if(explicit)entry.started=performance.now();
   expire(entry);
   entry.ready.then(({pdf})=>{
     if(entry.used||entry.closed)return;
@@ -169,5 +280,7 @@ export async function connectPdf(uid,id,signal,showBook,notify,onFailure){
     entry.notify=entry.onFailure=null;
     if(!entry.closed)expire(entry);
   },{once:true});
-  return entry.ready;
+  const doc=await entry.ready;
+  const started=entry.started;entry.started=null;
+  return {...doc,started};
 }

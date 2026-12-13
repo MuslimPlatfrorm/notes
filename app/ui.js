@@ -4,9 +4,9 @@ import Link from 'next/link';
 import { supabase as db } from '../lib/supabase';
 import { result, rows } from './data.mjs';
 
-import {clearPdf} from './pdfSource.mjs';
+import {clearPdf,forgetSheet} from './pdfSource.mjs';
 import {cacheBooks} from './catalog.mjs';
-import {accountName,authenticate,authMessage,credentials,isLegacy} from './account.mjs';
+import {accountName,passwordIssue,authenticate,authMessage,credentials,isLegacy} from './account.mjs';
 
 const paths = {
   mail:'M3 5h18v14H3zM3 6l9 7 9-7',
@@ -15,6 +15,7 @@ const paths = {
   eyeOff:'M3 3l18 18M6 6Q3 8 2 12q6 9 14 6m-6-13q7-2 12 7l-3 4m-9-6a3 3 0 0 0 4 4',
   alert:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 8v5m0 3v.1',
   logout:'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
+  more:'M5 12h.2M12 12h.2M19 12h.2M6 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0M13 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0M20 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
   erase:'M3 13 13 3a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8l-5-5a2 2 0 0 1 0-3Zm5-5 8 8m-6 5h11',
   quote:'M4 13h6V6H3v7q0 4 5 6m7-6h6V6h-7v7q0 4 5 6',
   down:'M6 9l6 6 6-6',check:'M4 12l5 5L20 6',
@@ -47,15 +48,19 @@ export function Brand() {
       <path d="M27 25l1-4L38 6q1.5-2 3 0 1 1 0 2L31 23Z" fill="#c38a37"/>
     </svg>На полях</Link>;
 }
-export function Theme() {
+export function Theme({label=false}) {
   const [night,set] = useState(false);
-  useEffect(()=>set(document.documentElement.dataset.theme==='night'),[]);
-  return <button className="icon" title={night?'Светлая тема':'Тёмная тема'} onClick={()=>{
+  useEffect(()=>{
+    const sync=()=>set(document.documentElement.dataset.theme==='night');
+    sync();window.addEventListener('reader-theme',sync);
+    return ()=>window.removeEventListener('reader-theme',sync);
+  },[]);
+  return <button className={label?'themeItem':'icon'} title={night?'Светлая тема':'Тёмная тема'} onClick={()=>{
     const value = night?'light':'night';
     document.documentElement.dataset.theme=value;
     try{localStorage.setItem('reader.theme',value)}catch{}
     set(!night);
-  }}><Icon name={night?'sun':'moon'} size={21}/></button>;
+  }}><Icon name={night?'sun':'moon'} size={21}/>{label&&(night?'Светлая тема':'Тёмная тема')}</button>;
 }
 
 const Session = createContext(undefined);
@@ -63,7 +68,7 @@ export const useUser = () => useContext(Session);
 export function SessionProvider({children}) {
   const [user,set] = useState();
   useEffect(()=>{
-    const {data} = db.auth.onAuthStateChange((event,s)=>{if(!s?.user){cacheBooks(null);clearPdf()}set(s?.user || null)});
+    const {data} = db.auth.onAuthStateChange((event,s)=>{if(!s?.user){cacheBooks(null);clearPdf();forgetSheet()}set(s?.user || null)});
     return ()=>data.subscription.unsubscribe();
   },[]);
   return <Session.Provider value={user}>{children}</Session.Provider>;
@@ -118,6 +123,89 @@ function BooksArt(){
   </svg>;
 }
 
+function Profile({user,close,logout,busy,setBusy,error,setError}){
+  const [mode,show]=useState('home'),[notice,announce]=useState(''),[visible,reveal]=useState(false);
+  const [dark,setDark]=useState(()=>typeof document!=='undefined'&&document.documentElement.dataset.theme==='night');
+  const legacy=isLegacy(user.email);
+  const name=accountName(user)==='Профиль'?'Читатель':accountName(user);
+  const initials=name.split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toLocaleUpperCase('ru');
+  const contact=legacy?'Вход по никнейму · '+user.email.split('@')[0]:user.email;
+  const [draft,setDraft]=useState(name);
+  function open(next){setError(null);announce('');reveal(false);show(next)}
+  function theme(night){
+    const value=night?'night':'light';
+    document.documentElement.dataset.theme=value;
+    try{localStorage.setItem('reader.theme',value)}catch{}
+    window.dispatchEvent(new Event('reader-theme'));
+    setDark(night);
+  }
+  async function save(e){
+    e.preventDefault();
+    if(busy)return;
+    const f=new FormData(e.currentTarget);
+    const invalid=message=>setError({message});
+    setError(null);
+    const display=draft.trim().replace(/\s+/g,' ');
+    const current=f.get('current'), password=f.get('password');
+    if(mode==='name'&&(!display||display.length>32))return invalid('Укажите имя до 32 символов.');
+    if(mode==='password'){
+      const problem=passwordIssue(current,password,f.get('repeat'));
+      if(problem)return invalid(problem);
+    }
+    setBusy(true);
+    try{
+      if(mode==='name'){
+        await result(db.auth.updateUser({data:{display_name:display}}));
+        setDraft(display);
+      }else{
+        const auth=await result(db.auth.signInWithPassword({email:user.email,password:current}));
+        if(auth?.user?.id!==user.id)return invalid('Не удалось подтвердить учётную запись.');
+        await result(db.auth.updateUser({password,current_password:current}));
+      }
+      open('home');
+      announce(mode==='name'?'Имя обновлено':'Пароль изменён');
+    }catch(err){
+      invalid(['invalid_credentials','invalid_password','current_password_invalid'].includes(err.code)?'Проверьте текущий пароль.':
+        err.code==='same_password'?'Новый пароль должен отличаться от текущего.':authMessage(err));
+    }finally{setBusy(false)}
+  }
+  const alert=error&&<p role="alert">{error.message}</p>;
+  const passwordFields=[['current','Текущий пароль','current-password'],['password','Новый пароль','new-password'],['repeat','Повторите пароль','new-password']];
+  return <Modal title={mode==='home'?'Мой профиль':mode==='name'?'Имя читателя':'Смена пароля'} close={close} kind="profileSheet" busy={busy} icon={mode==='password'?'lock':'user'}>
+    {mode==='home'?<>
+      <div className="identity">
+        <div className="monogram">{initials}</div>
+        <div><h3>{name}</h3><p>{contact}</p></div>
+        <button className="icon" disabled={busy} title="Изменить имя" onClick={()=>{setDraft(name);open('name')}}><Icon name="note" size={18}/></button>
+      </div>
+      {notice&&<p className="savedMsg" role="status"><Icon name="check"/>{notice}</p>}
+      <div className="settings">
+        <button className="setting" disabled={busy} onClick={()=>open('password')}><Icon name="lock"/>Сменить пароль<Icon name="right" size={16}/></button>
+        <div className="themeSetting">
+          <div className="row"><Icon name={dark?'moon':'sun'}/>Оформление</div>
+          <div className="segments" role="group" aria-label="Оформление">
+            <button disabled={busy} aria-pressed={!dark} onClick={()=>theme(false)}>Светлое</button>
+            <button disabled={busy} aria-pressed={dark} onClick={()=>theme(true)}>Тёмное</button>
+          </div>
+        </div>
+      </div>
+      {alert}
+      <button disabled={busy} className="signout" onClick={logout}><Icon name="logout" size={18}/>Выйти на этом устройстве</button>
+    </>:<form className="stack" onSubmit={save} onInput={()=>setError(null)}>
+      {mode==='name'?<>
+        <label>Как к вам обращаться?<input data-initial value={draft} maxLength={32} autoComplete="nickname" onChange={e=>setDraft(e.target.value)}/></label>
+        <small>Это имя будет видно вам в библиотеке. Данные для входа останутся прежними.</small>
+      </>:<>
+        <input type="hidden" name="username" value={user.email} autoComplete="username"/>
+        {passwordFields.map(([key,label,complete])=><label key={key}>{label}<input type={visible?'text':'password'} required name={key} autoComplete={complete} placeholder={key==='password'?'Не менее 8 символов':undefined}/></label>)}
+        <label className="row"><input type="checkbox" checked={visible} onChange={e=>reveal(e.target.checked)}/>Показать пароли</label>
+      </>}
+      {alert}
+      <div className="dialogActions"><button type="button" className="ghost" disabled={busy} onClick={()=>open('home')}>Назад</button><button disabled={busy}>{busy?'Сохраняем…':'Сохранить'}</button></div>
+    </form>}
+  </Modal>;
+}
+
 export function Auth({close}) {
   const user=useUser();
   const [signup,toggle]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(null);
@@ -153,13 +241,10 @@ export function Auth({close}) {
     finally{setBusy(false)}
   }
   const alert=error&&<p role="alert" id="auth-error"><Icon name="alert" size={17}/>{error.message}</p>;
-  const title=user?'Профиль':confirm?'Проверьте почту':signup?'Новый аккаунт':'С возвращением';
-  return <Modal title={title} close={close} busy={busy} kind="account" subtitle={user?accountName(user):confirm?'Подтверждение регистрации':signup?'Создайте личную библиотеку':'Войдите в свою библиотеку'}>
-    {user?<div className="stack">
-      {!isLegacy(user.email)&&<p>{user.email}</p>}
-      {alert}
-      <button disabled={busy} className="outline" onClick={logout}><Icon name="logout"/>Выйти на этом устройстве</button>
-    </div>:confirm?<div className="stack" role="status">
+  if(user)return <Profile {...{user,close,logout,busy,setBusy,error,setError}}/>;
+  const title=confirm?'Проверьте почту':signup?'Новый аккаунт':'С возвращением';
+  return <Modal title={title} close={close} busy={busy} kind="account" subtitle={confirm?'Подтверждение регистрации':signup?'Создайте личную библиотеку':'Войдите в свою библиотеку'}>
+    {confirm?<div className="stack" role="status">
       <p>Если для регистрации нужно подтверждение, откройте письмо на <strong>{confirm}</strong> и перейдите по ссылке. Проверьте также папку «Спам».</p>
       <button onClick={()=>switchMode(false)}>Перейти ко входу <Icon name="arrow"/></button>
       <button className="ghost" onClick={()=>switchMode(true)}>Изменить почту</button>
@@ -219,10 +304,10 @@ export function Bookmark({book,page,passage,close}) {
     save={v=>result(db.from('bookmarks').insert({...v,book_id:book.id,page:page||null,passage_id:passage?String(passage.id):null}))}/>;
 }
 
-export function ReaderHeader({book,children}) {
+export function ReaderHeader({book,children,more=false}) {
   return <header className="readerHead"><Link href="/" aria-label="Библиотека" className="ghost"><Icon name="back"/> <span>Библиотека</span></Link>
     <strong>{book?.title?.replace(/_/g,' ') || 'Чтение'}</strong>
-    <div className="row">{children}<Theme/></div></header>;
+    <div className="row">{children}{!more&&<Theme/>}</div></header>;
 }
 export function Failure({message='Не удалось загрузить данные.',retry}) {
   return <div className="empty" role="alert"><p>{message}</p><button className="outline" onClick={retry}>Повторить</button></div>;

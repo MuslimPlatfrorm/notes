@@ -1,6 +1,15 @@
 const legacyDomain = 'users.notes-site.app';
 export const isLegacy = email => email?.toLowerCase().endsWith('@' + legacyDomain);
+export function passwordIssue(current,password,repeat){
+  if(!current)return 'Введите текущий пароль.';
+  if(!password||password.length<8)return 'Новый пароль должен содержать не менее 8 символов.';
+  if(current===password)return 'Выберите другой пароль.';
+  if(password!==repeat)return 'Пароли не совпадают.';
+  return '';
+}
 export function accountName(user) {
+  const preferred=user?.user_metadata?.display_name;
+  if(typeof preferred==='string'&&preferred.trim())return preferred.trim().slice(0,32);
   const name = user?.user_metadata?.nickname;
   return typeof name === 'string' && name.trim() ? name.trim() :
     isLegacy(user?.email) ? user.email.split('@')[0] : 'Профиль';

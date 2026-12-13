@@ -2,15 +2,30 @@
 import { memo,useState,useRef,useEffect,useLayoutEffect,useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import { supabase as db } from '../../../lib/supabase';
-import { useUser,Auth,ReaderHeader,Bookmark,Editor,Modal,Icon,Failure,fetchRows } from '../../ui';
+import { useUser,Auth,ReaderHeader,Bookmark,Editor,Modal,Theme,Icon,Failure,fetchRows } from '../../ui';
 import { indexBy,matches,result,remember,read,pageNumber } from '../../data.mjs';
 
 const colors=['#ffe14d','#8de07a','#ff9fcb','#7cc6ff'];
 import {connectPdf,clearPdf} from '../../pdfSource.mjs';
-import {selectionRects,cleanQuote,lineRects,containsPoint} from '../../selection.mjs';
+import {selectionRects,cleanQuote,lineRects,containsPoint,bindTouch} from '../../selection.mjs';
 const safeColor=c=>/^#[\da-f]{6}$/i.test(c)?c:colors[0];
 
-const Page=memo(function Page({lib,pdf,n,width,height,marks,onPaint,draft,active}) {
+function Opening({status,slow,retry}){
+  return <div className="opening" role="status" aria-live="polite">
+    <div className="turnScene" aria-hidden="true">
+      <i className="spark"/><i className="spark"/><i className="spark"/>
+      <div className="miniBook">
+        <span className="binding"/><span className="ribbon"/>
+        <b className="leaf leftLeaf"/><b className="leaf rightLeaf"/>
+        {[0,1,2].map(i=><b className="leaf turning" style={{'--delay':(i*.36)+'s'}} key={i}/>)}
+      </div>
+    </div>
+    <p>{status}</p>
+    {slow&&<button className="ghost" onClick={retry}>Повторить загрузку</button>}
+  </div>
+}
+
+const Page=memo(function Page({lib,pdf,n,width,height,marks,onPaint,draft,active,handles}) {
   const box=useRef(), [error,fail]=useState(false),[attempt,retry]=useState(0);
   useEffect(()=>{
     // Each render owns its DOM nodes, including when a resize cancels an older task.
@@ -30,6 +45,7 @@ const Page=memo(function Page({lib,pdf,n,width,height,marks,onPaint,draft,active
       render=page.render({canvasContext:canvas.getContext('2d'),viewport:vp,transform:[dpr,0,0,dpr,0,0]});
       await render.promise;
       if(dead)return;
+      canvas.className='pageReady';
       onPaint(true);
       layer.style.setProperty('--total-scale-factor',vp.scale);
       layer.style.setProperty('--scale-factor',vp.scale);
@@ -46,6 +62,7 @@ const Page=memo(function Page({lib,pdf,n,width,height,marks,onPaint,draft,active
       <div ref={box}/>
       {error&&<button className="renderRetry" onClick={()=>retry(x=>x+1)}>Загрузить страницу {n} ещё раз</button>}
       {marks?.map(m=>m.rects.map((r,i)=><Line key={m.id+'-'+i} r={r} color={safeColor(m.color)} active={active===m.id}/>))}
+      {handles?.map((p,i)=><span key={'handle'+i} className="grip" aria-hidden="true" data-handle={i} style={{left:p.x*100+'%',top:p.y*100+'%'}}/>)}
       {draft?.map((r,i)=><Line key={'draft-'+i} r={r} color="#80cab4" active/>)}
     </div>
   </div>;
@@ -93,10 +110,12 @@ function Reader({id,uid,retry}) {
   const close=()=>open(null);
   const total=doc?.pdf.numPages||1;
   const w=Math.round(Math.min(900,width)*zoom), h=Math.round(w*(doc?.ratio||1.4)), step=h+16;
+  const [stats,setStats]=useState(null),startedAt=useRef(null);
   const [status,report]=useState('Открываем книгу…');
   const [slow,setSlow]=useState(false);
   const [saved,pick]=useState(null), [dragging,setDragging]=useState(false);
   const [pendingRemove,askRemove]=useState(null);
+  const touch=useRef(null),[copyError,copyFail]=useState(false),[touchMode,setTouch]=useState(false);
   const startPos=useRef(null),selFrame=useRef(0), lastPointer=useRef(null);
   useEffect(()=>{
     const c=new AbortController(), signal=c.signal;
@@ -105,8 +124,10 @@ function Reader({id,uid,retry}) {
       if(!signal.aborted)fail('Не удалось получить страницу. Проверьте соединение и повторите попытку.');
     };
     (async()=>{
-      const {lib,pdf}=await connectPdf(uid,id,signal,setBook,report,failed);
+      startedAt.current=performance.now();
+      const {lib,pdf,started}=await connectPdf(uid,id,signal,setBook,report,failed);
       if(signal.aborted)return;
+      if(started&&performance.now()-started<120000)startedAt.current=started;
       const last=read('progress.'+uid,[]).find(x=>String(x.id)===id);
       const n=pageNumber(new URLSearchParams(location.search).get('page')||last?.page,pdf.numPages);
       const base=(await pdf.getPage(n)).getViewport({scale:1});
@@ -120,12 +141,19 @@ function Reader({id,uid,retry}) {
   useEffect(()=>{
     if(!doc)return;
     const el=box.current;
+    const release=bindTouch(el,touch,select,clearSelection,setDragging,lastPointer);
     const obs=new ResizeObserver(()=>fit(Math.max(100,el.clientWidth-(el.clientWidth<600?12:40))));
     const mode=window.matchMedia('(max-width:850px)');
     const onMode=()=>{toggle(false);clearSelection()};
     mode.addEventListener('change',onMode);
-    obs.observe(el);return ()=>{obs.disconnect();mode.removeEventListener('change',onMode)};
+    obs.observe(el);return ()=>{release();obs.disconnect();mode.removeEventListener('change',onMode)};
   },[doc]);
+  useEffect(()=>{
+    if(!painted||!doc||!startedAt.current)return;
+    const time=((performance.now()-startedAt.current)/1000).toFixed(2);
+    startedAt.current=null;
+    setStats({time,label:doc.pdf.info?.(cur)||'Оригинал PDF'});
+  },[painted,doc,cur]);
   // Fetch nearby coordinates only after the first page is visible.
   // Request the whole searchable index without coordinates on demand.
   const block=Math.floor((cur-1)/10);
@@ -164,9 +192,12 @@ function Reader({id,uid,retry}) {
     if(painted)startPos.current=null;
   },[step,doc,w,painted]);
   useEffect(()=>{
-    if(doc&&book){remember(uid,book,{page:cur});history.replaceState(history.state,'','?page='+cur)}
+    if(doc&&book&&painted){remember(uid,book,{page:cur});history.replaceState(history.state,'','?page='+cur)}
     setField(String(cur));
-  },[cur,book,doc,uid]);
+    if(!painted||!doc?.pdf.remember)return;
+    const timer=setTimeout(()=>doc.pdf.remember(cur),300);
+    return ()=>clearTimeout(timer);
+  },[cur,book,doc,uid,painted]);
   function go(number) {
     const n=pageNumber(number,total);
     positionRef.current={position:n-1,step};
@@ -177,7 +208,7 @@ function Reader({id,uid,retry}) {
     pick(null);cancelAnimationFrame(frame.current);
     frame.current=requestAnimationFrame(()=>{
       const el=box.current;
-      if(el && selection)capture();
+      if(touch.current)clearSelection();else if(el && selection)capture();
       if(el&&!startPos.current&&positionRef.current?.step===step){
         positionRef.current.position=el.scrollTop/step;
         setCur(pageNumber(1+Math.floor((el.scrollTop+Math.min(step*.45,el.clientHeight*.35))/step),total));
@@ -185,6 +216,7 @@ function Reader({id,uid,retry}) {
     });
   }
   function clearSelection(){
+    touch.current=null;copyFail(false);setDragging(false);
     select(null);pick(null);window.getSelection()?.removeAllRanges();
   }
   function position(bounds){
@@ -197,6 +229,7 @@ function Reader({id,uid,retry}) {
       top:Math.max(view.top+3,above>view.top?above:Math.min(view.bottom-66,bounds.bottom+14))});
   }
   function capture(){
+    if(touch.current)return;
     const s=window.getSelection();
     if(!s?.rangeCount||s.isCollapsed)return select(null);
     const r=s.getRangeAt(0), el=r.startContainer.parentElement?.closest('.textLayer');
@@ -212,7 +245,16 @@ function Reader({id,uid,retry}) {
     pick(null);
     select({page:+el.closest('[data-page]').dataset.page,rects,text:text.slice(0,1500)});
   }
+  async function copySelection(){
+    try{
+      await navigator.clipboard.writeText(cleanQuote((saved||selection).text));
+      clearSelection();
+    }catch{copyFail(true)}
+  }
   function startDrag(e){
+    setTouch(e.pointerType==='touch');
+    if(e.pointerType==='touch')box.current.dataset.touch='true';
+    else{delete box.current.dataset.touch;if(touch.current)clearSelection()}
     pick(null);
     lastPointer.current=[e.clientX,e.clientY];
     if(e.pointerType==='mouse')setDragging(true);
@@ -234,8 +276,8 @@ function Reader({id,uid,retry}) {
   useEffect(()=>{
     function change(){cancelAnimationFrame(selFrame.current);selFrame.current=requestAnimationFrame(capture)}
     function escape(e){if(e.key==='Escape'&&!document.querySelector('dialog[open]'))clearSelection()}
-    function end(){setDragging(false);change()}
-    function reset(){pick(null);change()}
+    function end(){if(!touch.current){setDragging(false);change()}}
+    function reset(){if(touch.current)clearSelection();else{pick(null);change()}}
     document.addEventListener('selectionchange',change);
     document.addEventListener('keydown',escape);
     window.addEventListener('pointerup',end);
@@ -288,19 +330,33 @@ function Reader({id,uid,retry}) {
     ...recordNotes.map(n=>({...n,table:'page_notes',text:cleanQuote(byId.get(n.highlight_id)?.text)}))
   ].sort((a,b)=>a.page-b.page),[recordMarks,recordNotes,byId]);
   const items=records.filter(n=>all?matches(q,n.text,n.title,n.body):n.page===cur);
-  const start=painted?Math.max(1,cur-1):cur, end=!painted?cur:Math.min(total,cur+Math.min(6,Math.ceil((box.current?.clientHeight||1000)/step)+1));
+  const start=painted?Math.max(1,cur-1):cur, end=!painted?cur:Math.min(total,cur+Math.min(5,Math.ceil((box.current?.clientHeight||1000)/step)));
   return <div className={'viewer'+(panel?' expanded':'')}>
-    <ReaderHeader book={book}>
-      <button className="icon" title="Добавить закладку" disabled={!doc} onClick={()=>{clearSelection();open({bm:cur})}}><Icon name="bookmark"/></button>
-      <button className="icon" title="Добавить заметку" disabled={!doc} onClick={()=>{clearSelection();open({page:cur})}}><Icon name="note"/></button>
-      <button className="panelBtn" aria-expanded={panel} onClick={()=>{clearSelection();toggle(!panel)}}>Заметки</button>
+    <ReaderHeader book={book} more>
+      {doc&&<button className="icon panelBtn" title="Заметки" aria-label="Заметки" aria-expanded={panel} onClick={()=>{clearSelection();toggle(!panel)}}><Icon name="note" size={20}/></button>}
+      <button className="icon moreReader" aria-label="Ещё" title="Ещё" onClick={()=>{clearSelection();toggle(false);open({options:true})}}><Icon name="more" size={22}/></button>
     </ReaderHeader>
-    {error?<Failure message={error} retry={()=>{clearPdf();retry()}}/>:!doc?<div className="empty pdfLoading" role="status"><Icon name="book" size={32}/><p>{status}</p>{slow&&<button className="outline" onClick={()=>{clearPdf();retry()}}>Начать заново</button>}</div>:<>
+    {modal?.options&&<Modal title="Чтение" kind="readerOptions" subtitle={book?.title?.replace(/_/g,' ')} close={close}>
+      <div className="readerMenu">
+        {doc&&<button onClick={()=>open({bm:cur})}><Icon name="bookmark"/>Добавить закладку<small>Стр. {cur}</small></button>}
+        {doc&&<button onClick={()=>open({page:cur})}><Icon name="note"/>Новая заметка</button>}
+        <Theme label/>
+      </div>
+      {doc&&<div className="zoomLine"><span>Масштаб</span><div className="row">
+        <button className="icon" disabled={zoom<=.75} onClick={()=>scale(zoom-.25)} title="Уменьшить"><Icon name="minus"/></button>
+        <button className="ghost" title="По ширине" onClick={()=>scale(1)}>{zoom*100}%</button>
+        <button className="icon" disabled={zoom>=3} onClick={()=>scale(zoom+.25)} title="Увеличить"><Icon name="plus"/></button>
+      </div></div>}
+      {stats&&<details className="readStats"><summary>Загрузка книги</summary>
+        <p>Первая отрисовка · {stats.time} с</p><p>{stats.label}</p>
+      </details>}
+    </Modal>}
+    {error?<Failure message={error} retry={()=>{clearPdf();retry()}}/>:!doc?<Opening status={status} slow={slow} retry={()=>{clearPdf();retry()}}/>:<>
       <div className="workspace">
         <div className="canvasBox" ref={box} onScroll={scroll} onPointerDown={startDrag} onClick={tap} tabIndex={0} aria-label="Страницы PDF">
           {!!w&&<div style={{width:w,margin:'0 auto'}}>
             <div style={{height:(start-1)*step}}/>
-            {Array.from({length:end-start+1},(_,i)=><Page key={start+i} {...doc} n={start+i} width={w} height={h} onPaint={onPaint} marks={byPage.get(start+i)} draft={selection?.page===start+i?selection.rects:null} active={saved?.id}/>)}
+            {Array.from({length:end-start+1},(_,i)=><Page key={start+i} {...doc} n={start+i} width={w} height={h} onPaint={onPaint} marks={byPage.get(start+i)} draft={selection?.page===start+i?selection.rects:null} handles={selection?.page===start+i?selection.handles:null} active={saved?.id}/>)}
             <div style={{height:(total-end)*step}}/>
           </div>}
         </div>
@@ -318,13 +374,15 @@ function Reader({id,uid,retry}) {
         <button className="icon" disabled={cur<=1} onClick={()=>go(cur-1)} title="Назад"><Icon name="left"/></button>
         <form className="row" onSubmit={e=>{e.preventDefault();go(field)}}><input aria-label="Страница" value={field} inputMode="numeric" onFocus={e=>e.target.select()} onChange={e=>setField(e.target.value.replace(/\D/g,''))} onBlur={()=>{if(+field!==cur)go(field||cur)}}/> / {total}</form>
         <button className="icon" disabled={cur===total} onClick={()=>go(cur+1)} title="Вперёд"><Icon name="right"/></button>
-        <button className="icon" disabled={zoom<=.75} onClick={()=>scale(zoom-.25)} title="Уменьшить"><Icon name="minus"/></button>
+        {!modal?.options&&<div className="zoomButtons"><button className="icon" disabled={zoom<=.75} onClick={()=>scale(zoom-.25)} title="Уменьшить"><Icon name="minus"/></button>
         <button className="ghost" title="По ширине" onClick={()=>scale(1)}>{zoom*100}%</button>
-        <button className="icon" disabled={zoom>=3} onClick={()=>scale(zoom+.25)} title="Увеличить"><Icon name="plus"/></button>
+        <button className="icon" disabled={zoom>=3} onClick={()=>scale(zoom+.25)} title="Увеличить"><Icon name="plus"/></button></div>}
       </footer>
     </>}
-    {(saved||selection)&&!dragging&&!modal&&!pendingRemove&&(!panel||width>800)&&<div className="marker row" style={placement} role="group" aria-label="Выделение текста" onPointerDown={e=>{if(e.pointerType==='mouse')e.preventDefault()}} onMouseDown={e=>e.preventDefault()}>
+    {(saved||selection)&&!dragging&&!modal&&!pendingRemove&&(!panel||width>800)&&<div className={'marker row'+(touchMode?' docked':'')} style={touchMode?undefined:placement} role="group" aria-label="Выделение текста" onPointerDown={e=>{if(e.pointerType==='mouse')e.preventDefault()}} onMouseDown={e=>e.preventDefault()}>
       {colors.map((c,i)=><button disabled={saving} className="icon" key={c} title={['Жёлтый','Зелёный','Розовый','Синий'][i]} aria-pressed={saved?.color===c} onClick={()=>mark(c,false)} style={{"--swatch":c}}><span>{saved?.color===c&&<Icon name="check" size={15}/>}</span></button>)}
+      {touchMode&&<button className="icon" disabled={saving} title="Копировать" aria-label="Копировать" onClick={copySelection}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></svg></button>}
+      {copyError&&<span role="alert" className="copyError">Нет доступа к буферу обмена</span>}
       <button disabled={saving} className="makeNote" title="Заметка" onClick={()=>mark(colors[0],true)}><Icon name="note" size={16}/><span>Заметка</span></button>
       {saved&&<button className="icon eraseMark" disabled={saving} title="Убрать выделение" onClick={()=>remove({...saved,table:'highlights'})}><Icon name="erase"/></button>}
       <button disabled={saving} className="icon" title={saved?'Закрыть палитру':'Отменить выделение'} onClick={clearSelection}><Icon name="close"/></button>

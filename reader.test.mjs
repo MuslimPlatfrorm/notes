@@ -1,9 +1,33 @@
-import {accountName,authenticate,authMessage,credentials} from './app/account.mjs';
+import {accountName,passwordIssue,authenticate,authMessage,credentials} from './app/account.mjs';
 import {cleanQuote,containsPoint,lineRects,selectionRects} from './app/selection.mjs';
 import {cacheBooks,lookupBook,publicShelf} from './app/catalog.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {groupBooks,seriesTitle,parse,matches,href,rows,pageNumber,indexBy} from './app/data.mjs';
+
+import {nearestWord,readingOrder,touchRange} from './app/selection.mjs';
+function sampleWords(){
+  const words=[];
+  for(let i=0;i<6;i++)for(const [x,text,rtl] of [[5,'ب',true],[21,'أ',true],[41,'Раз',false],[65,'два',false]]){
+    words.push({left:x,right:x+13,text,rtl,cy:8+i*12,h:10,top:3+i*12,bottom:13+i*12});
+  }
+  return readingOrder(words,100);
+}
+test('touch drag stays in the Russian column and can run backwards',()=>{
+  const words=sampleWords();
+  const a=nearestWord(words,42,8),b=nearestWord(words,70,20);
+  const draft=touchRange(words,b,a,100,100,5);
+  assert.equal(draft.text,'Раз два Раз два');
+  assert.equal(draft.handles.length,2);
+  assert.ok(draft.rects.every(r=>r.x>=.4));
+  assert.equal(nearestWord(words,1,111,true),-1);
+});
+test('Arabic handles and words follow the right to left direction',()=>{
+  const w=sampleWords(),d=touchRange(w,0,1,100,100,5);
+  assert.equal(d.text,'أ ب');
+  assert.ok(d.handles[0].x>d.handles[1].x);
+});
+
 test('correct the public two-volume credit without changing private books or favorites',()=>{
   const b={id:1,title:'Перевод Корана 1 часть',owner_id:null,series:'Коран (перевод Э. Кулиева)',author:'Абу Адель'};
   const g=groupBooks([b,{...b,id:2}])[0];
@@ -26,6 +50,18 @@ test('book cache cannot cross sessions or persist after logout',()=>{
   assert.equal(lookupBook('b',2),null);
   cacheBooks(null);
   assert.equal(lookupBook('a',2),null);
+});
+test('profile display name does not replace legacy login',()=>{
+  const user={email:'reader@users.notes-site.app',user_metadata:{display_name:'Иван',nickname:'reader'}};
+  assert.equal(accountName(user),'Иван');
+  assert.equal(credentials('reader','oldpass',false).email,user.email);
+});
+test('password changes require current, distinct and confirmed credentials',()=>{
+  assert.ok(passwordIssue('','long-new','long-new'));
+  assert.ok(passwordIssue('old','new','new'));
+  assert.ok(passwordIssue('long-new','long-new','long-new'));
+  assert.ok(passwordIssue('old','long-new','different'));
+  assert.equal(passwordIssue('old','long-new','long-new'),'');
 });
 test('email autofilled in either form is not interpreted as a nickname',()=>{
   for(const signup of [true,false]){
