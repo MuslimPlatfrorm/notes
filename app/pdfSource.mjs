@@ -92,7 +92,37 @@ async function source(url,entry){
 // A single small sheet from the public catalog may be kept for ten minutes in
 // this tab. The key is scoped to the current account and original storage object.
 const savedKey='reader.lastSharedSheet';
-export function forgetSheet(){try{sessionStorage.removeItem(savedKey)}catch{}}
+const imageKey='reader.lastSharedPreview';
+// Only a rendered canvas from the nine shared books. Notes and highlights
+// are separate DOM layers and never enter the preview.
+export function previewFor(uid,id){
+  if(!/^[1-9]$/.test(id))return null;
+  try{
+    const c=JSON.parse(sessionStorage.getItem(imageKey));
+    if(!c||c.expires<Date.now()||c.uid!==uid||c.id!==id)return null;
+    const last=read('progress.'+uid,[]).find(x=>String(x.id)===id);
+    const n=pageNumber(new URLSearchParams(location.search).get('page')||last?.page,50000);
+    if(c.page!==n||!c.url?.startsWith('data:image/webp;base64,'))return null;
+    return c;
+  }catch{return null}
+}
+function savePreview(entry,page,canvas){
+  if(!canvas?.width||!canvas.classList.contains('pageReady')||entry.closed||active!==entry)return;
+  const stamp=entry.preview={};
+  canvas.toBlob?.(blob=>{
+    if(!blob||blob.type!=='image/webp'||blob.size>480000)return;
+    const reader=new FileReader();
+    reader.onload=()=>{
+      if(entry.closed||active!==entry||entry.preview!==stamp)return;
+      try{
+        sessionStorage.setItem(imageKey,JSON.stringify({uid:entry.uid,id:entry.id,page,
+          url:reader.result,expires:Date.now()+600000}));
+      }catch{}
+    };
+    reader.readAsDataURL(blob);
+  },'image/webp',.86);
+}
+export function forgetSheet(){try{sessionStorage.removeItem(imageKey);sessionStorage.removeItem(savedKey)}catch{}}
 function cachedSheet(entry,n){
   try{
     const c=JSON.parse(sessionStorage.getItem(savedKey));
@@ -110,7 +140,15 @@ function saveSheet(entry,n,count,bytes){
       page:n,count,expires:Date.now()+600000,data:btoa(raw)}));
   }catch{}
 }
-async function requestSheet(entry,n){
+async function requestSheet(entry,n,first=false){
+  try{return await singleSheet(entry,n)}
+  catch(error){
+    if(entry.closed||(!entry.used&&first)||!(error.name==='AbortError'||error instanceof TypeError||error.temporary))throw error;
+    if(first)report(entry,'Повторно запрашиваем страницу '+n+'…');
+    return singleSheet(entry,n);
+  }
+}
+async function singleSheet(entry,n){
   const token=(await db.auth.getSession()).data?.session;
   if(!token?.access_token||token.user.id!==entry.uid)throw Error('session');
   const controller=new AbortController();
@@ -122,6 +160,7 @@ async function requestSheet(entry,n){
   try{
     const res=await fetch('/sheet?id='+entry.id+'&page='+n,{method:'POST',
       headers:{Authorization:'Bearer '+token.access_token},cache:'no-store',redirect:'error',signal:controller.signal});
+    if(res.status>=500)throw Object.assign(Error('upstream'),{temporary:true});
     const count=Number(res.headers.get('x-page-count'));
     if(!res.ok||!Number.isInteger(count)||count<n||count>50000)throw Error('page');
     const bytes=new Uint8Array(await res.arrayBuffer());
@@ -135,10 +174,16 @@ async function paged(entry,book){
   const page=pageNumber((location.pathname==='/pdf/'+entry.id&&new URLSearchParams(location.search).get('page'))||last?.page,50000);
   const memory=cachedSheet(entry,page);
   report(entry,memory?'Восстанавливаем страницу…':'Открываем страницу '+page+'…');
-  const [lib,first]=await Promise.all([engine(),memory||requestSheet(entry,page)]);
+  // Start the worker while the server is still extracting the requested leaf.
+  const workerReady=engine().then(lib=>{
+    if(entry.closed||entry.skipSheets)throw Error('closed');
+    const worker=lib.PDFWorker?new lib.PDFWorker():undefined;
+    entry.cleanup=()=>worker?.destroy();
+    return {lib,worker};
+  });
+  const [{lib,worker},first]=await Promise.all([workerReady,memory||requestSheet(entry,page,true)]);
   if(entry.closed)throw Error('closed');
   const pages=new Map();
-  const worker=lib.PDFWorker?new lib.PDFWorker():undefined;
   entry.cleanup=()=>{
     for(const slot of pages.values())slot.task?.destroy()?.catch(()=>{});
     pages.clear();worker?.destroy();
@@ -174,9 +219,9 @@ async function paged(entry,book){
       }
       return slot.ready;
     },
-    remember(n){
+    remember(n,canvas){
       const slot=pages.get(n);
-      if(slot?.loaded)saveSheet(entry,n,first.count,slot.bytes);
+      if(slot?.loaded){saveSheet(entry,n,first.count,slot.bytes);savePreview(entry,n,canvas)}
     }
   };
   await pdf.getPage(page);
@@ -186,7 +231,7 @@ async function open(entry,book){
   if(book.owner_id===null&&/^[1-9]$/.test(entry.id)){
     try{return await paged(entry,book)}
     catch(err){
-      entry.cleanup?.();entry.cleanup=null;
+      entry.skipSheets=true;entry.cleanup?.();entry.cleanup=null;
       if(entry.closed)throw err;
       forgetSheet();
       if(!entry.used)throw err;
@@ -266,6 +311,7 @@ export function warmBook(uid,book,explicit=false){
 }
 
 export async function connectPdf(uid,id,signal,showBook,notify,onFailure){
+  engine().catch(()=>{});
   const book=lookupBook(uid,id)||await result(db.from('books').select('*').eq('id',id).abortSignal(signal).single());
   if(signal.aborted||!book?.pdf_path)throw Error('book');
   showBook(book);
