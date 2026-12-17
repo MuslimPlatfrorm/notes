@@ -1,0 +1,55 @@
+.viewer .panel,.viewer.expanded .panel{padding:0;gap:0;overflow:hidden;background:var(--paper)}
+.viewer .bookTools{padding:0 16px 7px;display:grid;gap:10px;box-shadow:0 1px var(--line);position:relative;z-index:1}
+.viewer .bookTools .noteTitle{padding:17px 0 2px}
+.viewer .bookTools .writeNote{min-height:38px;border-radius:20px;gap:5px;font-size:13px;padding:0 13px}
+.viewer .bookList{flex:1 1 0;overflow:auto;min-height:0;padding:12px 14px 90px;background:var(--bg);overscroll-behavior:contain;scrollbar-width:thin}
+.bookList>p{font-size:14px;color:var(--sub)}
+.viewer .noteFilters,.colorRow{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.viewer .noteFilters button{background:none;color:var(--sub);padding:0 8px;min-height:33px;font-weight:500;font-size:12px;border-radius:20px}
+.viewer .noteFilters [aria-pressed=true]{background:var(--active);color:var(--green)}
+.viewer .noteFilters .orderBy{margin-left:auto;padding:0 3px;color:var(--green)}
+.viewer .noteFilters .orderBy:before{content:'↕';margin-right:3px}
+.viewer .panel .noteSearch{border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:0 12px;min-height:40px}
+.viewer .panel .noteSearch input{background:transparent;height:39px;min-width:0}
+.viewer .panel .noteCard{background:var(--paper);border:1px solid var(--line);margin:0 0 11px;padding:6px 14px 15px;border-radius:17px;box-shadow:0 2px 6px #17362a05;scroll-margin:10px}
+.viewer .panel .noteCard:has(+.attached){border-radius:17px 17px 0 0;margin-bottom:0;border-bottom:0}
+.viewer .panel .noteCard.attached{border-radius:0 0 17px 17px;border-top:1px dashed var(--line)}
+.viewer .panel .noteCard.attached:has(+.attached){border-radius:0}
+.viewer .panel .noteCard .noteBar{float:none;display:flex;margin:0 -7px 5px -5px;gap:1px}
+.viewer .noteBar .icon,.viewer .colorRow button{min-width:36px;min-height:40px;padding:0}
+.viewer .noteBar .cardEdit{min-height:38px;font-size:13px;background:none;color:var(--green);padding:0 6px;gap:4px;font-weight:500}
+.viewer .noteBar button:hover,.viewer .colorRow button:hover{background:var(--active)}
+.viewer .noteBar .removeItem:hover{color:#c24249;background:#d8485014}
+.viewer .noteBar .jump{min-height:39px;gap:4px;font-size:12px;white-space:nowrap}
+.viewer .colorRow{padding:2px 4px;margin:0 0 12px;background:var(--soft);border-radius:16px;justify-content:space-between}
+.viewer .tint span{width:21px;height:21px;border-radius:50%;background:var(--accent);box-shadow:inset 0 0 0 1px #0001;display:grid;place-items:center;color:#142c28}
+.viewer .noteCard .entryBody{white-space:pre-wrap;line-height:1.55;font-size:15px;margin:0;overflow-wrap:anywhere}
+.viewer .noteCard .quoteBody{line-height:1.6;margin:0;font:400 15px/1.6 var(--serif,Georgia,serif);border-inline-start:3px solid var(--accent)}
+.viewer .noteCard .quoteBody+.entryBody{margin-top:12px}
+.viewer .noteCard .expandQuote{margin-top:6px}
+.viewer .noteCard .noteBar small{font-size:12px;color:var(--sub)}
+.viewer .highlight{transition:background-color .12s,opacity .12s}
+.viewer .highlight.live{outline:1px solid #185c523d;opacity:.68}
+.viewer .readerHead .panelBtn{gap:5px}
+.viewer .readerToast{z-index:11}
+dialog.notebookEditor .sheet{gap:14px;max-height:min(86dvh,calc(var(--visible,100dvh) - 16px));overflow:auto}
+dialog.notebookEditor form{display:flex;flex-direction:column;min-height:0}
+dialog.notebookEditor .contextQuote{margin:0 0 10px;max-height:5.2em;overflow:auto;flex-shrink:0}
+dialog.notebookEditor form textarea{flex:1 1 190px;min-height:74px;font-size:16px;line-height:1.55}
+dialog.notebookEditor .dialogActions{display:flex;align-items:center;justify-content:space-between;gap:6px}
+dialog.notebookEditor .dialogActions button{flex:0 1 auto;min-height:44px}
+dialog.notebookEditor .dialogActions small{color:var(--sub);font-size:12px}
+@media(max-width:850px){
+  .viewer.expanded .workspace .panel{height:min(84dvh,780px);padding:0;gap:0}
+  .viewer .panel .noteSearch input{font-size:16px}
+  .viewer .noteBar .icon,.viewer .noteBar .cardEdit,.viewer .noteBar .jump{min-width:41px;min-height:43px}
+  .viewer .readerHead .panelBtn{padding:0 9px;background:var(--active);border-radius:14px}
+  .viewer .readerHead .panelBtn span{font-size:13px}
+  .viewer .noteFilters button{min-height:36px}
+  dialog.notebookEditor[open]{margin:0 auto;width:min(100%,520px);border-radius:22px 22px 0 0;inset:auto 0 0;max-height:var(--visible,100dvh);bottom:max(0px,calc(100dvh - var(--visible,100dvh) - var(--offset,0px)))}
+  dialog.notebookEditor .sheet{padding:18px 19px max(16px,env(safe-area-inset-bottom))}
+  dialog.notebookEditor form textarea{font-size:16px;flex-basis:clamp(96px,28dvh,238px)}
+}
+@media(max-height:540px){.viewer.expanded .workspace .panel{height:96dvh}.viewer .bookTools{gap:4px}.viewer .bookTools .noteTitle{padding:8px 0 0}.viewer .bookTools .noteSearch{min-height:32px}.viewer .bookTools{max-height:48dvh;overflow:auto}}
+@media(max-width:365px){.viewer .readerHead .panelBtn span{display:none}.viewer .bookTools{padding-inline:10px}.viewer .bookList{padding-inline:9px}.viewer .noteBar .icon{min-width:35px}}
+@media(prefers-reduced-motion:reduce){.viewer .highlight{transition:none}}
